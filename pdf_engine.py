@@ -228,10 +228,14 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         break
                 sc["category"] = infer_scheme_category(ckey, sc["type_of_scheme"], sc["fund_name"])
 
-                for src in (left_col_txt, raw_text, pl_clean):
-                    m_allot = re.search(r"Date of Allotment:\s*([^\n]+)", src)
+                for src in (raw_text, pl_clean, left_col_txt):
+                    m_allot = re.search(
+                        r"Date of Allotment\s*:\s*(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+[\s,]+\d{4})",
+                        src,
+                        re.IGNORECASE,
+                    )
                     if m_allot:
-                        sc["allotment_date"] = m_allot.group(1).strip()
+                        sc["allotment_date"] = re.sub(r"\s+", " ", m_allot.group(1)).strip()
                         sc["allotment_dt"] = parse_date_flexible(sc["allotment_date"])
                         break
 
@@ -294,9 +298,13 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                     if not any(x["name"] == nm_clean for x in sc["fund_managers"]):
                         sc["fund_managers"].append({"name": nm_clean, "experience": fm_exp.strip(), "managing_since": fm_since.strip()})
 
-                m_fn = re.search(r"The total number of schemes managed by\s+(.+?)\.", flat_txt)
+                m_fn = re.search(
+                    r"The total number of schemes managed by\s+(.+?)(?=\.\s+Different|\.\s+Past|$)",
+                    flat_txt,
+                    re.IGNORECASE,
+                )
                 if m_fn:
-                    for pair in re.findall(r"((?:Ms\.|Mr\.|Mrs\.)\s+[A-Za-z ]+?)\s+is\s+(\d+)", m_fn.group(1)):
+                    for pair in re.findall(r"((?:Ms\.|Mr\.|Mrs\.|Dr\.)\s+[A-Za-z ]+?)\s+is\s+(\d+)", m_fn.group(1)):
                         sc["footnote_manager_counts"][pair[0].strip()] = int(pair[1])
 
                 for src in (left_col_txt, raw_text):
@@ -306,13 +314,13 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                             sc["ter_regular_raw"], sc["ter_direct_raw"] = m_ter.group(1).strip(), m_ter.group(2).strip()
                             sc["ter_regular"], sc["ter_direct"] = safe_float(sc["ter_regular_raw"]), safe_float(sc["ter_direct_raw"])
 
-                m_sip_min = re.search(r"SIP Amount:\s*([^\n]+)", left_col_txt + "\n" + raw_text)
+                min_src = raw_text + "\n" + pl_clean
+                m_sip_min = re.search(r"SIP Amount\s*:\s*(Minimum[^\n]+(?:\n[^\n]*?thereafter\.?)?)", min_src, re.IGNORECASE)
                 if m_sip_min:
-                    sc["min_sip"] = m_sip_min.group(1).strip()
-                m_lump_min = re.search(r"Lumpsum Amount:\s*([^\n]+)", left_col_txt + "\n" + raw_text)
+                    sc["min_sip"] = re.sub(r"\s+", " ", m_sip_min.group(1)).strip()
+                m_lump_min = re.search(r"Lumpsum Amount\s*:\s*(Minimum[^\n]+(?:\n[^\n]*?thereafter\.?)?)", min_src, re.IGNORECASE)
                 if m_lump_min:
-                    sc["min_lumpsum"] = m_lump_min.group(1).strip()
-                m_exit = re.search(r"Exit load\s*\n(.+?)(?=\nLoad Structure|\nRegular|\nTotal Expense)", left_col_txt + "\n" + raw_text, re.DOTALL)
+                    sc["min_lumpsum"] = re.sub(r"\s+", " ", m_lump_min.group(1)).strip()
                 if m_exit:
                     sc["exit_load"] = re.sub(r"\s+", " ", m_exit.group(1)).strip()
 
