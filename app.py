@@ -27,19 +27,70 @@ st.set_page_config(
 st.markdown(
     f"""
     <style>
-        .stApp {{ background-color: #FAF6F0; }}
-        section[data-testid="stSidebar"] {{
-            background: linear-gradient(180deg, #FDF9F3 0%, #F5EBD9 100%);
-            border-right: 2px solid {BRAND_TAN};
+        /* Force Dark Bronze Text Globally even if Browser is in Dark Mode */
+        .stApp, .stApp p, .stApp label, .stApp span, .stApp h1, .stApp h2, .stApp h3, .stApp h4 {{
+            color: #2C1E08;
         }}
+        .stApp {{ background-color: #FAF6F0 !important; }}
+
+        /* Clean Executive Sidebar */
+        section[data-testid="stSidebar"] {{
+            background: linear-gradient(180deg, #FDF9F3 0%, #F4E8D1 100%) !important;
+            border-right: 2px solid {BRAND_PRIMARY} !important;
+        }}
+        section[data-testid="stSidebar"] h1,
+        section[data-testid="stSidebar"] h2,
+        section[data-testid="stSidebar"] h3,
+        section[data-testid="stSidebar"] label,
+        section[data-testid="stSidebar"] p,
+        section[data-testid="stSidebar"] span {{
+            color: #3D290A !important;
+            font-weight: 600;
+        }}
+
+        /* File Uploader Dropzone -> Ivory Card with Gold Dashed Border */
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {{
+            background-color: #FFFFFF !important;
+            border: 1.5px dashed {BRAND_PRIMARY} !important;
+            border-radius: 10px !important;
+            padding: 12px !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span,
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small,
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] div {{
+            color: #5A4118 !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button {{
+            background: linear-gradient(135deg, {BRAND_PRIMARY}, {BRAND_DARK}) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 6px !important;
+            font-weight: 700 !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button span {{
+            color: #FFFFFF !important;
+        }}
+
+        /* Sidebar Text Input & Selectboxes */
+        section[data-testid="stSidebar"] input,
+        div[data-baseweb="select"] > div {{
+            background-color: #FFFFFF !important;
+            color: #2C1E08 !important;
+            border: 1px solid {BRAND_TAN} !important;
+            border-radius: 7px !important;
+        }}
+
+        /* Hero Header */
         .twc-hero {{
             background: linear-gradient(135deg, {BRAND_PRIMARY} 0%, {BRAND_DARK} 100%);
-            padding: 20px 28px; border-radius: 12px; color: #FFFFFF;
+            padding: 20px 28px; border-radius: 12px; color: #FFFFFF !important;
             box-shadow: 0 6px 18px rgba(110, 78, 22, 0.22);
             margin-bottom: 16px; border: 1px solid #C59B49;
         }}
         .twc-hero h1 {{ margin: 0; font-size: 1.72rem; font-weight: 800; color: #FFFFFF !important; }}
-        .twc-hero p {{ margin: 5px 0 0 0; font-size: 0.94rem; color: #FDF9F3; opacity: 0.95; }}
+        .twc-hero p {{ margin: 5px 0 0 0; font-size: 0.94rem; color: #FDF9F3 !important; opacity: 0.95; }}
+
+        /* KPI Cards & Pills */
         .kpi-strip {{
             display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
             gap: 12px; margin-bottom: 16px;
@@ -49,23 +100,25 @@ st.markdown(
             border-left: 5px solid {BRAND_PRIMARY}; border-radius: 10px;
             padding: 12px 15px; box-shadow: 0 2px 6px rgba(170, 124, 44, 0.08);
         }}
-        .kpi-label {{ font-size: 0.74rem; text-transform: uppercase; color: #6E4E16; font-weight: 700; }}
-        .kpi-val {{ font-size: 1.22rem; font-weight: 800; color: #2C1E08; margin-top: 3px; }}
-        .kpi-sub {{ font-size: 0.73rem; color: #7A6236; margin-top: 2px; }}
+        .kpi-label {{ font-size: 0.74rem; text-transform: uppercase; color: #6E4E16 !important; font-weight: 700; }}
+        .kpi-val {{ font-size: 1.22rem; font-weight: 800; color: #2C1E08 !important; margin-top: 3px; }}
+        .kpi-sub {{ font-size: 0.73rem; color: #7A6236 !important; margin-top: 2px; }}
         .pill-row {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 14px 0; }}
         .metric-pill {{ padding: 6px 14px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; }}
-        .pill-total {{ background: {BRAND_CHAMPAGNE}; color: {BRAND_DARK}; }}
-        .pill-pass  {{ background: #E8F5E9; color: #1B5E20; border: 1px solid #A5D6A7; }}
-        .pill-fail  {{ background: #FFEBEE; color: #B71C1C; border: 1px solid #EF9A9A; }}
-        .pill-pend  {{ background: #FFF8E1; color: #E65100; border: 1px solid #FFE082; }}
+        .pill-total {{ background: {BRAND_CHAMPAGNE}; color: {BRAND_DARK} !important; }}
+        .pill-pass  {{ background: #E8F5E9; color: #1B5E20 !important; border: 1px solid #A5D6A7; }}
+        .pill-fail  {{ background: #FFEBEE; color: #B71C1C !important; border: 1px solid #EF9A9A; }}
+        .pill-pend  {{ background: #FFF8E1; color: #E65100 !important; border: 1px solid #FFE082; }}
         .scheme-banner {{
             background: {BRAND_IVORY}; border: 1.5px solid {BRAND_PRIMARY};
             border-radius: 10px; padding: 14px 20px; margin-bottom: 14px;
         }}
         .section-bar {{
-            background: {BRAND_PRIMARY}; color: #FFFFFF; padding: 7px 14px;
+            background: {BRAND_PRIMARY}; color: #FFFFFF !important; padding: 7px 14px;
             border-radius: 6px; font-weight: 700; font-size: 0.94rem; margin: 12px 0 8px 0;
         }}
+
+        /* Tabs */
         div[data-baseweb="tab-list"] {{
             gap: 6px; background-color: {BRAND_CHAMPAGNE}; padding: 6px; border-radius: 10px;
         }}
@@ -78,10 +131,15 @@ st.markdown(
             background: linear-gradient(135deg, {BRAND_PRIMARY}, {BRAND_DARK}) !important;
             color: #FFFFFF !important; border-color: {BRAND_DARK} !important;
         }}
+        button[data-baseweb="tab"][aria-selected="true"] p,
+        button[data-baseweb="tab"][aria-selected="true"] span {{
+            color: #FFFFFF !important;
+        }}
     </style>
     """,
     unsafe_allow_html=True,
 )
+
 
 
 def render_metric_pills(df: pd.DataFrame, status_col: str = "Status") -> None:
