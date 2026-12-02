@@ -3,4 +3,5 @@ pandas
 numpy
 openpyxl
 pypdf
+pdfplumber
 xlsxwriter
