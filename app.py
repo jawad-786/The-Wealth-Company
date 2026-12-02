@@ -1,6 +1,7 @@
 import re
 from typing import Dict, List, Tuple
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -151,6 +152,15 @@ def render_metric_pills(df: pd.DataFrame, status_col: str = "Status") -> None:
     )
 
 
+def safe_2dec(val):
+    if val is None or pd.isna(val):
+        return "—"
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        v = 0.0 if abs(float(val)) < 1e-9 else float(val)
+        return f"{v:.2f}"
+    return str(val)
+
+
 def style_audit_df(df: pd.DataFrame):
     if df is None or df.empty:
         return pd.DataFrame({"Info": ["No rows to display for the current selection."]})
@@ -173,9 +183,9 @@ def style_audit_df(df: pd.DataFrame):
     styler = df.style.apply(highlight_total_row, axis=1)
     if "Status" in df.columns:
         styler = styler.map(highlight_status, subset=["Status"])
-    num_fmt = {col: "{:.2f}" for col in ["Excel (%)", "PDF (%)", "Diff (%)"] if col in df.columns}
+    num_fmt = {col: safe_2dec for col in ["Excel (%)", "PDF (%)", "Diff (%)"] if col in df.columns}
     if num_fmt:
-        styler = styler.format(num_fmt, na_rep="—")
+        styler = styler.format(num_fmt)
     return styler
 
 
