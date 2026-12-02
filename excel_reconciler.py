@@ -208,7 +208,7 @@ def parse_master_excels(excel_payloads: List[Tuple[str, bytes]], target_dt_iso: 
                             m["mcap"][ck] = mc
                 m["detected_sources"].append(f"{fname} -> {sname} (Market Cap)")
 
-           elif "issuer name" in cols_low and any("added" in c for c in cols_low):
+            elif "issuer name" in cols_low and any("added" in c for c in cols_low):
                 ck = canonical_scheme_key(sname)
                 if ck:
                     ic = next(c for c in df.columns if "issuer name" in str(c).lower())
@@ -225,6 +225,7 @@ def parse_master_excels(excel_payloads: List[Tuple[str, bytes]], target_dt_iso: 
                         {"security": str(r[ic]).strip(), "pct": safe_float(r[pc]) * sc1}
                         for _, r in df.iterrows() if pd.notna(r[ic]) and str(r[ic]).strip() and safe_float(r[pc]) is not None
                     ]
+
                     rw = [safe_float(x) for x in df[wc].dropna() if safe_float(x) is not None]
                     sc2 = 100.0 if (rw and max(abs(x) for x in rw) <= 1.05) else 1.0
                     chgs = []
@@ -350,7 +351,9 @@ def eval_num_match(ev: Optional[float], pv: Optional[float], tol: float, dec: in
         return "PENDING (EXCEL N/A)", None
     if pv is None:
         return "NOT IN PDF", None
-    diff = round(float(pv) - float(ev), dec + 2)
+    diff = round(float(pv) - float(ev), dec)
+    if abs(diff) < 1e-6:
+        diff = 0.0
     return ("PASS" if abs(round(float(ev), dec) - round(float(pv), dec)) <= tol + 1e-9 else "MISMATCH"), diff
 
 
@@ -360,7 +363,7 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
         if ck in master["scheme_codes"]:
             schemes[ck]["scheme_code"] = master["scheme_codes"][ck]
 
-    nav_rows, aum_rows, perf_rows, fy_rows, sip_rows, quant_rows, deep_rows = [], [], [], [], [], [], []
+    nav_rows, aum_rows, perf_rows, fy_rows, sip_rows, quant_rows, deep_rows, changes_rows = [], [], [], [], [], [], [], []
 
     for ck in order:
         sc = schemes[ck]
@@ -445,7 +448,7 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
                 quant_rows.append({"Scheme Code": code, "Fund Name": fname, "Category": cat, "Metric": f"TER - {pt} (Page 1)", "Excel / Rule": f"{evc:.2f}%" if evc is not None else "—", "PDF Value": f"{p1v:.2f}%" if p1v is not None else "—", "Diff": f"{df1:+.2f}%" if df1 is not None else "—", "Status": st1})
                 stp, dfp = eval_num_match(evp, safe_float(p2pr), pct_tol, 2)
                 sync_ok = p1v is not None and safe_float(p2cr) is not None and abs(p1v - safe_float(p2cr)) <= 1e-6
-                quant_rows.append({"Scheme Code": code, "Fund Name": fname, "Category": cat, "Metric": f"TER Change - {pt} (Page 2)", "Excel / Rule": f"Prev {evp:.2f}% | Curr {evc:.2f}%" if (evp is not None and evc is not None) else "—", "PDF Value": f"Prev {p2pr} | Curr {p2cr}", "Diff": f"{dfp:+.2f}%" if dfp is not None else "—", "Status": "PASS" if (stp == "PASS" and sync_ok) else "MISMATCH"})
+                quant_rows.append({"Scheme Code": code, "Fund Name": fname, "Category": cat, "Metric": f"TER Change - {pt} (Page 2)", "Excel / Rule": f"Prev {evp:.2f}% | Curr {evc:.2f}%" if (evp is not None and evc is not None) else "—", "PDF Value": f"Prev {p2pr} | Curr {p2cr}", "Diff": f"{dfp:+.2f}%" if dfp is not None else "—", "Status": "PASS" if (stp == "PASS" and sync_ok) else ("PENDING (EXCEL N/A)" if (evp is None and sync_ok) else "MISMATCH")})
 
         ex_q, pdf_q = master["quants"].get(ck, {}), sc["quants"]
         for mk in ["Modified Duration (Years)", "Macaulay Duration (Years)", "Average Maturity (Years)", "Yield to Maturity (%)"]:
@@ -483,7 +486,7 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
             cqs = " | ".join(sc["credit_quality_change"])
             quant_rows.append({"Scheme Code": code, "Fund Name": fname, "Category": cat, "Metric": "Changes in Credit Quality", "Excel / Rule": "Nil Nil Nil", "PDF Value": cqs, "Diff": "—", "Status": "PASS" if "nil" in cqs.lower() else "WARNING"})
 
-        # 5) Deep Portfolio (Asset Class, Market Cap, Credit Rating, Sector, Top 10, Major Changes)
+        # 5) Deep Portfolio (Asset Class, Market Cap, Credit Rating, Sector, Top 10)
         df_port = master["portfolios_curr"].get(ck)
         ex_ac, pdf_ac = dict(master["asset_class"].get(ck, {})), sc["asset_class"]
         mapped_ac: Dict[str, float] = {}
@@ -549,6 +552,9 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
                     used_s.add(mi)
                 sts, dfs = eval_num_match(es["pct"], pvs, pct_tol, 2)
                 deep_rows.append({"Scheme Code": code, "Fund Name": fname, "Section": "Sector Allocation", "Item / Security": es["sector"], "Excel (%)": round(es["pct"], 2), "PDF (%)": round(pvs, 2) if pvs is not None else None, "Diff (%)": round(dfs, 2) if dfs is not None else None, "Status": sts})
+            for i, ps in enumerate(pdf_secs):
+                if i not in used_s:
+                    deep_rows.append({"Scheme Code": code, "Fund Name": fname, "Section": "Sector Allocation", "Item / Security": ps["sector"], "Excel (%)": None, "PDF (%)": round(ps["pct"], 2), "Diff (%)": None, "Status": "PENDING (EXCEL N/A)" if not ex_secs else "MISMATCH"})
 
         ex_t10 = list(master["top10_holdings"].get(ck, []))
         if ck == "goldetf" and df_port is not None:
@@ -565,7 +571,11 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
                 used_h.add(mi)
             sth, dfh = eval_num_match(eh["pct"], pp, pct_tol, 2)
             deep_rows.append({"Scheme Code": code, "Fund Name": fname, "Section": "Top 10 Holdings", "Item / Security": eh["security"], "Excel (%)": round(eh["pct"], 2), "PDF (%)": round(pp, 2) if pp is not None else None, "Diff (%)": round(dfh, 2) if dfh is not None else None, "Status": sth})
+        for i, ph in enumerate(sc["top_10_holdings"]):
+            if i not in used_h:
+                deep_rows.append({"Scheme Code": code, "Fund Name": fname, "Section": "Top 10 Holdings", "Item / Security": ph["security"], "Excel (%)": None, "PDF (%)": round(ph["pct"], 2), "Diff (%)": None, "Status": "PENDING (EXCEL N/A)" if not ex_t10 else "MISMATCH"})
 
+        # 6) Major Changes (Exact 3-Column Side-by-Side Format: Added | Deleted/Reduced | % of NAV)
         ex_chg = list(master["major_changes"].get(ck, []))
         if ck == "goldetf" and ck in master["portfolios_curr"] and ck in master["portfolios_prev"]:
             dc, dp = master["portfolios_curr"][ck], master["portfolios_prev"][ck]
@@ -573,7 +583,7 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
             for pur in ["GOLD 999 Finnese", "GOLD 995 Finnese"]:
                 dl = dc[dc["Security Name"].astype(str).str.contains(pur[:8], case=False, na=False)]["% to NAV"].sum() - dp[dp["Security Name"].astype(str).str.contains(pur[:8], case=False, na=False)]["% to NAV"].sum()
                 if abs(dl) > 0.001:
-                    ex_chg.append({"type": "Added" if dl > 0 else "Deleted / Reduced", "security": pur, "pct": abs(dl)})
+                    ex_chg.append({"type": "Added" if dl > 0 else "Deleted / Reduced", "security": pur, "pct": abs(dl), "action": "POSITION INCREASED" if dl > 0 else "POSITION REDUCED"})
             ex_chg.sort(key=lambda x: -x["pct"])
 
         used_c = set()
@@ -583,12 +593,35 @@ def build_all_audits(pdf_data: Dict[str, Any], master: Dict[str, Any], pct_tol: 
             if mc is not None:
                 used_c.add(mc)
             stc, dfc = eval_num_match(ec["pct"], pp, pct_tol, 2)
-            deep_rows.append({"Scheme Code": code, "Fund Name": fname, "Section": f"Major Changes ({ec['type']})", "Item / Security": ec["security"], "Excel (%)": round(ec["pct"], 2), "PDF (%)": round(pp, 2) if pp is not None else None, "Diff (%)": round(dfc, 2) if dfc is not None else None, "Status": stc})
+            changes_rows.append({
+                "Scheme Code": code,
+                "Fund Name": fname,
+                "Name of Securities Added": ec["security"] if ec["type"] == "Added" else "",
+                "Name of Securities Deleted / Reduced": ec["security"] if ec["type"] != "Added" else "",
+                "Excel Change (%)": f"{ec['pct']:.2f}",
+                "PDF Change (%)": f"{pp:.2f}" if pp is not None else "—",
+                "Diff (%)": f"{dfc:+.2f}" if dfc is not None else "—",
+                "Action Type": ec.get("action", "") or ("NEW ADDITION" if ec["type"] == "Added" else "REDUCED / EXIT"),
+                "Status": stc,
+            })
+        for i, pc in enumerate(sc["major_changes"]):
+            if i not in used_c:
+                changes_rows.append({
+                    "Scheme Code": code,
+                    "Fund Name": fname,
+                    "Name of Securities Added": pc["security"] if pc["type"] == "Added" else "",
+                    "Name of Securities Deleted / Reduced": pc["security"] if pc["type"] != "Added" else "",
+                    "Excel Change (%)": "—",
+                    "PDF Change (%)": f"{pc['pct']:.2f}",
+                    "Diff (%)": "—",
+                    "Action Type": "PENDING EXCEL" if not ex_chg else "NOT IN EXCEL",
+                    "Status": "PENDING (EXCEL N/A)" if not ex_chg else "MISMATCH",
+                })
 
     return {
         "nav_df": pd.DataFrame(nav_rows), "aum_df": pd.DataFrame(aum_rows), "perf_df": pd.DataFrame(perf_rows),
         "fy_df": pd.DataFrame(fy_rows), "sip_df": pd.DataFrame(sip_rows), "quant_df": pd.DataFrame(quant_rows),
-        "deep_df": pd.DataFrame(deep_rows),
+        "deep_df": pd.DataFrame(deep_rows), "changes_df": pd.DataFrame(changes_rows),
     }
 
 
@@ -598,6 +631,7 @@ def build_excel_export(audits: Dict[str, pd.DataFrame], report_month: str) -> by
         wb = writer.book
         hdr_f = wb.add_format({"bold": True, "bg_color": BRAND_PRIMARY, "font_color": "#FFFFFF", "border": 1, "align": "center"})
         cel_f = wb.add_format({"border": 1, "bg_color": BRAND_IVORY})
+        num_f = wb.add_format({"border": 1, "bg_color": BRAND_IVORY, "num_format": "0.00"})
         pas_f = wb.add_format({"bold": True, "border": 1, "bg_color": "#E8F5E9", "font_color": "#1B5E20", "align": "center"})
         fai_f = wb.add_format({"bold": True, "border": 1, "bg_color": "#FFEBEE", "font_color": "#B71C1C", "align": "center"})
         pen_f = wb.add_format({"bold": True, "border": 1, "bg_color": "#FFF8E1", "font_color": "#E65100", "align": "center"})
@@ -607,7 +641,7 @@ def build_excel_export(audits: Dict[str, pd.DataFrame], report_month: str) -> by
             ("1_NAV_Audit", audits["nav_df"]), ("2_AUM_AAUM_Audit", audits["aum_df"]),
             ("3_Returns_Table", audits["perf_df"]), ("4_FY_Bar_Charts", audits["fy_df"]),
             ("5_SIP_XIRR_Audit", audits["sip_df"]), ("6_TER_Quants_Risk", audits["quant_df"]),
-            ("7_Deep_Portfolio_All", audits["deep_df"]),
+            ("7_Deep_Portfolio_All", audits["deep_df"]), ("8_Major_Changes", audits.get("changes_df")),
         ]:
             if df_e is None or df_e.empty:
                 continue
@@ -625,6 +659,8 @@ def build_excel_export(audits: Dict[str, pd.DataFrame], report_month: str) -> by
                     if ci == st_idx:
                         sv = str(v).upper()
                         ws.write(ri + 2, ci, v, pas_f if sv in {"PASS", "MATCH"} else (fai_f if "MISMATCH" in sv or "NOT IN PDF" in sv else pen_f))
+                    elif isinstance(v, (int, float, np.floating)):
+                        ws.write_number(ri + 2, ci, float(v), num_f)
                     else:
                         ws.write(ri + 2, ci, v, cel_f)
     return out.getvalue()
