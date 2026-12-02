@@ -6,21 +6,25 @@ import pandas as pd
 import streamlit as st
 
 from excel_reconciler import (
-    BRAND_DARK,
-    BRAND_IVORY,
-    BRAND_PRIMARY,
     build_all_audits,
     build_excel_export,
     parse_master_excels,
 )
 from pdf_engine import canonical_scheme_key, parse_factsheet_pdf
 
-BRAND_CHAMPAGNE = "#F0E0C7"
-BRAND_TAN = "#DBB372"
+# Clean Executive FinTech Palette (Deep Navy, Royal Blue & Crisp Slate)
+NAVY_DARK = "#0F172A"
+NAVY_MID = "#1E3A8A"
+BLUE_ACCENT = "#2563EB"
+SLATE_BG = "#F1F5F9"
+CARD_WHITE = "#FFFFFF"
+BORDER_LIGHT = "#CBD5E1"
+TEXT_MAIN = "#0F172A"
+TEXT_MUTED = "#475569"
 
 st.set_page_config(
     page_title="The Wealth Company | Factsheet Audit Engine",
-    page_icon="🏛️",
+    page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -28,13 +32,28 @@ st.set_page_config(
 st.markdown(
     f"""
     <style>
-        .stApp, .stApp p, .stApp label, .stApp span, .stApp h1, .stApp h2, .stApp h3, .stApp h4 {{
-            color: #2C1E08;
+        /* Top bar & main app background */
+        header[data-testid="stHeader"] {{
+            background-color: {SLATE_BG} !important;
         }}
-        .stApp {{ background-color: #FAF6F0 !important; }}
+        .stApp {{
+            background-color: {SLATE_BG} !important;
+            color: {TEXT_MAIN} !important;
+        }}
+        .block-container {{
+            padding-top: 2rem !important;
+            padding-bottom: 2.5rem !important;
+        }}
+
+        /* General readable text without overriding custom white-text components */
+        .stApp p, .stApp label, .stApp li, .stMarkdown {{
+            color: {TEXT_MAIN};
+        }}
+
+        /* Clean White Sidebar + Fully Readable File Uploader Pills */
         section[data-testid="stSidebar"] {{
-            background: linear-gradient(180deg, #FDF9F3 0%, #F4E8D1 100%) !important;
-            border-right: 2px solid {BRAND_PRIMARY} !important;
+            background-color: {CARD_WHITE} !important;
+            border-right: 1px solid {BORDER_LIGHT} !important;
         }}
         section[data-testid="stSidebar"] h1,
         section[data-testid="stSidebar"] h2,
@@ -42,88 +61,248 @@ st.markdown(
         section[data-testid="stSidebar"] label,
         section[data-testid="stSidebar"] p,
         section[data-testid="stSidebar"] span {{
-            color: #3D290A !important; font-weight: 600;
+            color: {TEXT_MAIN} !important;
         }}
+        section[data-testid="stSidebar"] hr {{
+            border-color: #E2E8F0 !important;
+            margin: 0.8rem 0 !important;
+        }}
+
+        /* Uploader Dropzone */
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {{
-            background-color: #FFFFFF !important;
-            border: 1.5px dashed {BRAND_PRIMARY} !important;
-            border-radius: 9px !important; padding: 8px 10px !important;
+            background-color: #F8FAFC !important;
+            border: 1.5px dashed #94A3B8 !important;
+            border-radius: 10px !important;
+            padding: 10px 12px !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span,
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small,
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] div {{
-            color: #5A4118 !important;
+            color: {TEXT_MUTED} !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button {{
-            background: linear-gradient(135deg, {BRAND_PRIMARY}, {BRAND_DARK}) !important;
-            color: #FFFFFF !important; border: none !important; border-radius: 6px !important;
+            background-color: {BLUE_ACCENT} !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 6px !important;
+            font-weight: 600 !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button span {{
             color: #FFFFFF !important;
         }}
+
+        /* Uploaded File Item Pill (Fixes unreadable dark box in Dark Mode) */
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderFile"] {{
+            background-color: #EFF6FF !important;
+            border: 1px solid #BFDBFE !important;
+            border-radius: 8px !important;
+            padding: 6px 10px !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderFile"] div,
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderFile"] span,
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderFile"] small {{
+            color: {NAVY_DARK} !important;
+            font-weight: 600 !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stFileUploaderFile"] svg {{
+            fill: {BLUE_ACCENT} !important;
+            color: {BLUE_ACCENT} !important;
+        }}
+
+        /* Inputs, Dropdowns & Action Buttons */
         section[data-testid="stSidebar"] input,
         div[data-baseweb="select"] > div {{
-            background-color: #FFFFFF !important; color: #2C1E08 !important;
-            border: 1px solid {BRAND_TAN} !important; border-radius: 7px !important;
+            background-color: {CARD_WHITE} !important;
+            color: {TEXT_MAIN} !important;
+            border: 1px solid {BORDER_LIGHT} !important;
+            border-radius: 8px !important;
         }}
-        div[data-baseweb="select"] span, div[data-baseweb="select"] div {{
-            color: #2C1E08 !important;
+        div[data-baseweb="select"] span,
+        div[data-baseweb="select"] div,
+        ul[data-baseweb="menu"] li {{
+            color: {TEXT_MAIN} !important;
         }}
+        .stButton > button {{
+            background-color: {CARD_WHITE} !important;
+            color: {NAVY_MID} !important;
+            border: 1px solid #93C5FD !important;
+            border-radius: 8px !important;
+            font-weight: 700 !important;
+        }}
+        .stDownloadButton > button {{
+            background: linear-gradient(135deg, {BLUE_ACCENT}, {NAVY_MID}) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 8px !important;
+            font-weight: 700 !important;
+            padding: 0.65rem 1.2rem !important;
+        }}
+        .stDownloadButton > button p, .stDownloadButton > button span {{
+            color: #FFFFFF !important;
+        }}
+
+        /* Sidebar Upload Status Card */
         .upload-tracker {{
-            background: #FFFFFF; border: 1px solid {BRAND_PRIMARY};
-            border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;
-            font-size: 0.82rem; color: #2C1E08;
+            background: #EFF6FF;
+            border: 1px solid #93C5FD;
+            border-left: 4px solid {BLUE_ACCENT};
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 12px;
+            font-size: 0.84rem;
+            color: {NAVY_DARK} !important;
         }}
-        .twc-hero {{
-            background: linear-gradient(135deg, {BRAND_PRIMARY} 0%, {BRAND_DARK} 100%);
-            padding: 20px 28px; border-radius: 12px; color: #FFFFFF !important;
-            box-shadow: 0 6px 18px rgba(110, 78, 22, 0.22);
-            margin-bottom: 16px; border: 1px solid #C59B49;
+
+        /* Executive Hero Banner (High-Contrast White on Deep Navy) */
+        .stApp .twc-hero {{
+            background: linear-gradient(135deg, {NAVY_DARK} 0%, {NAVY_MID} 100%) !important;
+            padding: 22px 28px;
+            border-radius: 14px;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+            margin-bottom: 18px;
+            border: 1px solid #1E40AF;
         }}
-        .twc-hero h1 {{ margin: 0; font-size: 1.72rem; font-weight: 800; color: #FFFFFF !important; }}
-        .twc-hero p {{ margin: 5px 0 0 0; font-size: 0.94rem; color: #FDF9F3 !important; opacity: 0.95; }}
+        .stApp .twc-hero h1 {{
+            margin: 0 !important;
+            font-size: 1.65rem !important;
+            font-weight: 800 !important;
+            color: #FFFFFF !important;
+            letter-spacing: -0.01em;
+        }}
+        .stApp .twc-hero p {{
+            margin: 6px 0 0 0 !important;
+            font-size: 0.93rem !important;
+            color: #DBEAFE !important;
+            font-weight: 500;
+        }}
+
+        /* Crisp White KPI Cards */
         .kpi-strip {{
-            display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-            gap: 12px; margin-bottom: 16px;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+            gap: 14px;
+            margin-bottom: 18px;
         }}
         .kpi-card {{
-            background: {BRAND_IVORY}; border: 1px solid {BRAND_TAN};
-            border-left: 5px solid {BRAND_PRIMARY}; border-radius: 10px;
-            padding: 12px 15px; box-shadow: 0 2px 6px rgba(170, 124, 44, 0.08);
+            background: {CARD_WHITE};
+            border: 1px solid #E2E8F0;
+            border-top: 4px solid {BLUE_ACCENT};
+            border-radius: 12px;
+            padding: 14px 16px;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
         }}
-        .kpi-label {{ font-size: 0.74rem; text-transform: uppercase; color: #6E4E16 !important; font-weight: 700; }}
-        .kpi-val {{ font-size: 1.22rem; font-weight: 800; color: #2C1E08 !important; margin-top: 3px; }}
-        .kpi-sub {{ font-size: 0.73rem; color: #7A6236 !important; margin-top: 2px; }}
-        .pill-row {{ display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 14px 0; }}
-        .metric-pill {{ padding: 6px 14px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; }}
-        .pill-total {{ background: {BRAND_CHAMPAGNE}; color: {BRAND_DARK} !important; }}
-        .pill-pass  {{ background: #E8F5E9; color: #1B5E20 !important; border: 1px solid #A5D6A7; }}
-        .pill-fail  {{ background: #FFEBEE; color: #B71C1C !important; border: 1px solid #EF9A9A; }}
-        .pill-pend  {{ background: #FFF8E1; color: #E65100 !important; border: 1px solid #FFE082; }}
+        .kpi-label {{
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748B !important;
+            font-weight: 700;
+        }}
+        .kpi-val {{
+            font-size: 1.25rem;
+            font-weight: 800;
+            color: {NAVY_DARK} !important;
+            margin-top: 4px;
+        }}
+        .kpi-sub {{
+            font-size: 0.75rem;
+            color: #64748B !important;
+            margin-top: 3px;
+        }}
+
+        /* Status Summary Pills */
+        .pill-row {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 8px 0 14px 0;
+        }}
+        .metric-pill {{
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 0.83rem;
+            font-weight: 700;
+        }}
+        .pill-total {{ background: #E2E8F0; color: {NAVY_DARK} !important; }}
+        .pill-pass  {{ background: #DCFCE7; color: #166534 !important; border: 1px solid #86EFAC; }}
+        .pill-fail  {{ background: #FEE2E2; color: #991B1B !important; border: 1px solid #FCA5A5; }}
+        .pill-pend  {{ background: #FEF3C7; color: #92400E !important; border: 1px solid #FDE68A; }}
+
+        /* Scheme Summary Card & Section Header */
         .scheme-banner {{
-            background: {BRAND_IVORY}; border: 1.5px solid {BRAND_PRIMARY};
-            border-radius: 10px; padding: 14px 20px; margin-bottom: 14px;
+            background: {CARD_WHITE};
+            border: 1px solid #CBD5E1;
+            border-left: 5px solid {BLUE_ACCENT};
+            border-radius: 12px;
+            padding: 16px 20px;
+            margin-bottom: 16px;
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
         }}
         .section-bar {{
-            background: {BRAND_PRIMARY}; color: #FFFFFF !important; padding: 7px 14px;
-            border-radius: 6px; font-weight: 700; font-size: 0.94rem; margin: 12px 0 8px 0;
+            background: #EFF6FF;
+            color: {NAVY_MID} !important;
+            border: 1px solid #BFDBFE;
+            border-left: 5px solid {BLUE_ACCENT};
+            padding: 9px 15px;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 0.95rem;
+            margin: 12px 0 10px 0;
         }}
+
+        /* Clean Modern Tabs (Zero Horizontal Cut-off) */
         div[data-baseweb="tab-list"] {{
-            gap: 6px; background-color: {BRAND_CHAMPAGNE}; padding: 6px; border-radius: 10px;
+            gap: 8px;
+            background-color: #E2E8F0;
+            padding: 6px;
+            border-radius: 10px;
             flex-wrap: wrap !important;
         }}
+        div[data-baseweb="tab-highlight"] {{
+            display: none !important;
+        }}
         button[data-baseweb="tab"] {{
-            background-color: {BRAND_IVORY} !important; border-radius: 7px !important;
-            padding: 7px 12px !important; font-weight: 700 !important;
-            color: {BRAND_DARK} !important; border: 1px solid {BRAND_TAN} !important;
+            background-color: {CARD_WHITE} !important;
+            border-radius: 8px !important;
+            padding: 8px 14px !important;
+            font-weight: 700 !important;
+            font-size: 0.86rem !important;
+            color: #334155 !important;
+            border: 1px solid #CBD5E1 !important;
+        }}
+        button[data-baseweb="tab"] p,
+        button[data-baseweb="tab"] span {{
+            color: #334155 !important;
+            font-weight: 700 !important;
         }}
         button[data-baseweb="tab"][aria-selected="true"] {{
-            background: linear-gradient(135deg, {BRAND_PRIMARY}, {BRAND_DARK}) !important;
-            color: #FFFFFF !important; border-color: {BRAND_DARK} !important;
+            background: {BLUE_ACCENT} !important;
+            color: #FFFFFF !important;
+            border-color: {NAVY_MID} !important;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
         }}
         button[data-baseweb="tab"][aria-selected="true"] p,
         button[data-baseweb="tab"][aria-selected="true"] span {{
             color: #FFFFFF !important;
+        }}
+
+        /* Force Light Crisp Dataframes (Glide Data Grid Canvas Variables) */
+        [data-testid="stDataFrame"] {{
+            --gdg-bg-cell: #FFFFFF !important;
+            --gdg-bg-cell-medium: #F8FAFC !important;
+            --gdg-bg-header: #E2E8F0 !important;
+            --gdg-bg-header-has-focus: #CBD5E1 !important;
+            --gdg-bg-header-hovered: #CBD5E1 !important;
+            --gdg-text-dark: #0F172A !important;
+            --gdg-text-medium: #334155 !important;
+            --gdg-text-light: #64748B !important;
+            --gdg-text-header: #0F172A !important;
+            --gdg-border-color: #E2E8F0 !important;
+            --gdg-horizontal-border-color: #E2E8F0 !important;
+            border: 1px solid #CBD5E1 !important;
+            border-radius: 10px !important;
+            overflow: hidden !important;
+            background-color: #FFFFFF !important;
         }}
     </style>
     """,
@@ -142,7 +321,7 @@ def render_metric_pills(df: pd.DataFrame, status_col: str = "Status") -> None:
     st.markdown(
         f"""
         <div class="pill-row">
-            <span class="metric-pill pill-total">📊 Total Audited Rows: {total}</span>
+            <span class="metric-pill pill-total">📊 Total Rows: {total}</span>
             <span class="metric-pill pill-pass">✅ Passed: {passed}</span>
             <span class="metric-pill pill-fail">❌ Mismatches: {failed}</span>
             <span class="metric-pill pill-pend">⏳ Pending / NA: {pending}</span>
@@ -162,28 +341,34 @@ def safe_2dec(val):
 
 
 def style_audit_df(df: pd.DataFrame):
+    """Applies explicit light-mode zebra cell colors so tables stay 100% crisp even in Dark Mode browsers."""
     if df is None or df.empty:
-        return pd.DataFrame({"Info": ["No rows to display for the current selection."]})
+        empty_df = pd.DataFrame({"Status Info": ["No rows to display for the current filter."]})
+        return empty_df.style.map(lambda _: "background-color: #FFFFFF; color: #475569;")
+
+    df_clean = df.reset_index(drop=True)
+
+    def style_rows(row):
+        row_joined = " ".join(str(x) for x in row.values)
+        if "📌 TOTAL" in row_joined:
+            return ["background-color: #DBEAFE; color: #1E3A8A; font-weight: 800;"] * len(row)
+        bg = "#FFFFFF" if (row.name % 2 == 0) else "#F8FAFC"
+        return [f"background-color: {bg}; color: #0F172A;"] * len(row)
 
     def highlight_status(val):
         s = str(val).upper()
         if s in {"PASS", "MATCH"}:
-            return "background-color: #E8F5E9; color: #1B5E20; font-weight: 700;"
+            return "background-color: #DCFCE7; color: #166534; font-weight: 700;"
         if any(k in s for k in ["MISMATCH", "FAIL", "NOT IN PDF"]):
-            return "background-color: #FFEBEE; color: #B71C1C; font-weight: 700;"
+            return "background-color: #FEE2E2; color: #991B1B; font-weight: 700;"
         if any(k in s for k in ["PENDING", "WARNING", "NA"]):
-            return "background-color: #FFF8E1; color: #E65100; font-weight: 700;"
-        return ""
+            return "background-color: #FEF3C7; color: #92400E; font-weight: 700;"
+        return "background-color: #FFFFFF; color: #0F172A;"
 
-    def highlight_total_row(row):
-        if "📌 TOTAL" in " ".join(str(x) for x in row.values):
-            return [f"background-color: {BRAND_CHAMPAGNE}; color: {BRAND_DARK}; font-weight: 800;"] * len(row)
-        return [""] * len(row)
-
-    styler = df.style.apply(highlight_total_row, axis=1)
-    if "Status" in df.columns:
+    styler = df_clean.style.apply(style_rows, axis=1)
+    if "Status" in df_clean.columns:
         styler = styler.map(highlight_status, subset=["Status"])
-    num_fmt = {col: safe_2dec for col in ["Excel (%)", "PDF (%)", "Diff (%)"] if col in df.columns}
+    num_fmt = {col: safe_2dec for col in ["Excel (%)", "PDF (%)", "Diff (%)", "% to NAV"] if col in df_clean.columns}
     if num_fmt:
         styler = styler.format(num_fmt)
     return styler
@@ -223,8 +408,8 @@ def main() -> None:
     st.markdown(
         """
         <div class="twc-hero">
-            <h1>🏛️ The Wealth Company Mutual Fund — Factsheet Audit Engine</h1>
-            <p>100% Section-Scoped Monthly PDF vs. Master Excel Reconciliation | Dynamic New-Fund Auto-Discovery</p>
+            <h1>📊 The Wealth Company Mutual Fund — Factsheet Audit Engine</h1>
+            <p>100% Section-Scoped Monthly PDF vs. Master Excel Reconciliation  •  Dynamic New-Fund Auto-Discovery</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -237,7 +422,7 @@ def main() -> None:
         pdf_file = st.file_uploader("1️⃣ Published Factsheet PDF", type=["pdf"], key="up_pdf")
 
         st.markdown("---")
-        st.markdown("### 📊 Separate Master Excel Uploaders")
+        st.markdown("### 📊 Master Excel Uploaders")
 
         xl_nav_aum_ter = st.file_uploader("2️⃣ NAV, AUM, AAUM & TER Master", type=["xlsx", "xls"], key="up_nav_aum_ter")
         xl_top10_chg = st.file_uploader("3️⃣ Top 10 Holdings & Portfolio Changes", type=["xlsx", "xls"], key="up_top10_chg")
@@ -256,16 +441,16 @@ def main() -> None:
         uploaded_cnt = sum(1 for _, f in single_slots if f is not None)
         pdf_badge = "✅ PDF Ready" if pdf_file else "⏳ PDF Pending"
         status_placeholder.markdown(
-            f'<div class="upload-tracker"><b>Status:</b> {pdf_badge} &nbsp;|&nbsp; <b>Excel:</b> {uploaded_cnt}/7 Core Files</div>',
+            f'<div class="upload-tracker"><b>Status:</b> {pdf_badge}<br><b>Excel Loaded:</b> {uploaded_cnt} / 7 Core Files</div>',
             unsafe_allow_html=True,
         )
 
         st.markdown("---")
-        st.markdown("### ⚙️ Tolerance Thresholds")
+        st.markdown("### ⚙️ Tolerance Settings")
         pct_tol = st.slider("Percentage / Cr / Ratio Tolerance (±%)", 0.00, 0.10, 0.02, 0.01, format="%.2f%%")
         nav_tol = st.select_slider("4-Decimal NAV Tolerance (±)", options=[0.0000, 0.0001, 0.0002, 0.0005, 0.0010], value=0.0001)
         st.markdown("---")
-        excluded_input = st.text_input("🚫 Exclude Obsolete Schemes (comma-separated)", value="")
+        excluded_input = st.text_input("🚫 Exclude Schemes (comma-separated)", value="")
 
     excel_payloads: List[Tuple[str, bytes]] = []
     for _, f_obj in single_slots:
@@ -280,7 +465,7 @@ def main() -> None:
         )
         return
 
-    with st.spinner("🔍 Parsing Factsheet PDF (2-Page Spreads, Donuts, Sector Bars, Page-2 Changes & SIP)..."):
+    with st.spinner("🔍 Scanning Factsheet PDF (2-Page Spreads, Charts, Page-2 Changes & SIP)..."):
         pdf_data = parse_factsheet_pdf(pdf_file.getvalue())
 
     excluded_keys = {canonical_scheme_key(tok) for tok in excluded_input.split(",") if tok.strip()}
@@ -295,7 +480,7 @@ def main() -> None:
 
     target_iso = pdf_data["report_dt"].isoformat() if pdf_data["report_dt"] else None
 
-    with st.spinner("📊 Auto-Classifying Master Excel Sheets & Running 100% Reconciliation..."):
+    with st.spinner("📊 Mapping Master Excel Sheets & Running Reconciliation..."):
         master = parse_master_excels(excel_payloads, target_iso)
         audits: Dict[str, pd.DataFrame] = build_all_audits(pdf_data, master, pct_tol=pct_tol, nav_tol=nav_tol)
 
@@ -317,12 +502,12 @@ def main() -> None:
                 <div class="kpi-sub">{pdf_data['total_pages']} PDF Pages Scanned</div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Active Schemes Audited</div>
+                <div class="kpi-label">Active Schemes</div>
                 <div class="kpi-val">{len(order)} Schemes</div>
                 <div class="kpi-sub">Auto-Discovered 2-Page Spreads</div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Excel Workbooks Mapped</div>
+                <div class="kpi-label">Excel Workbooks</div>
                 <div class="kpi-val">{len(excel_payloads)} Files / {len(master['detected_sources'])} Sheets</div>
                 <div class="kpi-sub">7 Dedicated Upload Slots</div>
             </div>
@@ -333,10 +518,10 @@ def main() -> None:
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Overall Audit Health</div>
-                <div class="kpi-val" style="color: {'#1B5E20' if total_fail == 0 else '#B71C1C'} !important;">
-                    {total_pass} Pass / {total_fail} Mismatch
+                <div class="kpi-val" style="color: {'#166534' if total_fail == 0 else '#DC2626'} !important;">
+                    {total_pass} Pass / {total_fail} Fail
                 </div>
-                <div class="kpi-sub">Across {total_checks} Verified Data Points</div>
+                <div class="kpi-sub">Across {total_checks} Verified Points</div>
             </div>
         </div>
         """,
@@ -344,12 +529,12 @@ def main() -> None:
     )
 
     tabs = st.tabs([
-        "📈 1. NAV Master Audit",
-        "💰 2. AUM & Chart Audit",
-        "📑 3. Scheme-Wise Deep Audit",
-        "🚀 4. Performance, FY & SIP Audit",
-        "⏱️ 5. TER, Quants, Risk & PRC Audit",
-        "📥 6. Export Audit Workbook",
+        "📈 1. NAV Audit",
+        "💰 2. AUM & Charts",
+        "📑 3. Scheme Deep Audit",
+        "🚀 4. Returns, FY & SIP",
+        "⏱️ 5. TER, Quants & Risk",
+        "📥 6. Export Excel",
     ])
 
     with tabs[0]:
@@ -376,10 +561,10 @@ def main() -> None:
 
         nc1, nc2, nc3 = st.columns([1, 4, 1])
         with nc1:
-            if st.button("⬅️ Previous Scheme", use_container_width=True):
+            if st.button("⬅️ Previous", use_container_width=True):
                 st.session_state.sel_scheme_idx = (st.session_state.sel_scheme_idx - 1) % len(order)
         with nc3:
-            if st.button("Next Scheme ➡️", use_container_width=True):
+            if st.button("Next ➡️", use_container_width=True):
                 st.session_state.sel_scheme_idx = (st.session_state.sel_scheme_idx + 1) % len(order)
         with nc2:
             labels = [f"{schemes[k]['scheme_code']} — {schemes[k]['fund_name']} ({schemes[k]['category']})" for k in order]
@@ -399,21 +584,27 @@ def main() -> None:
         st.markdown(
             f"""
             <div class="scheme-banner">
-                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                    <div><b style="color:{BRAND_DARK}; font-size:1.1rem;">{sc_sel['scheme_code']} | {sc_sel['fund_name']}</b>
-                    &nbsp;<span style="background:{BRAND_PRIMARY}; color:#fff !important; padding:2px 9px; border-radius:12px; font-size:0.78rem;">{sc_sel['category']}</span></div>
-                    <div style="font-weight:700; color:{BRAND_DARK};">Printed Pages: {pg_str} | Allotment: {sc_sel['allotment_date']} ({sc_sel['age_months'] or 0:.1f}M)</div>
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:center;">
+                    <div>
+                        <span style="color:{NAVY_DARK}; font-size:1.12rem; font-weight:800;">{sc_sel['scheme_code']} — {sc_sel['fund_name']}</span>
+                        &nbsp;<span style="background:{BLUE_ACCENT}; color:#FFFFFF !important; padding:3px 10px; border-radius:999px; font-size:0.76rem; font-weight:700;">{sc_sel['category']}</span>
+                    </div>
+                    <div style="font-weight:700; color:{NAVY_MID}; font-size:0.86rem;">
+                        📄 Pages: {pg_str} &nbsp;|&nbsp; 📅 Allotment: {sc_sel['allotment_date'] or '—'} ({sc_sel['age_months'] or 0:.1f}M)
+                    </div>
                 </div>
-                <div style="margin-top:8px; font-size:0.88rem; color:#2C1E08;">
-                    <b>AUM ({sc_sel['aum_date']}):</b> ₹ {sc_sel['aum_cr']} Cr &nbsp;|&nbsp;
-                    <b>AAUM ({sc_sel['aaum_date']}):</b> ₹ {sc_sel['aaum_cr']} Cr &nbsp;|&nbsp;
-                    <b>TER (Reg / Dir):</b> {sc_sel['ter_regular_raw'] or '—'} / {sc_sel['ter_direct_raw'] or '—'} &nbsp;|&nbsp;
+                <div style="margin-top:10px; font-size:0.88rem; color:{TEXT_MAIN}; line-height:1.6;">
+                    <b>AUM ({sc_sel['aum_date']}):</b> ₹ {sc_sel['aum_cr']} Cr &nbsp;•&nbsp;
+                    <b>AAUM ({sc_sel['aaum_date']}):</b> ₹ {sc_sel['aaum_cr']} Cr &nbsp;•&nbsp;
+                    <b>TER (Reg / Dir):</b> {sc_sel['ter_regular_raw'] or '—'} / {sc_sel['ter_direct_raw'] or '—'} &nbsp;•&nbsp;
                     <b>Riskometer:</b> {sc_sel['scheme_riskometer']} / {sc_sel['benchmark_riskometer']}
                 </div>
-                <div style="margin-top:5px; font-size:0.84rem; color:#5A4118;">
-                    <b>Fund Manager(s):</b> {fm_sum} &nbsp;|&nbsp; <b>Benchmark:</b> {sc_sel['benchmark']}
+                <div style="margin-top:4px; font-size:0.84rem; color:{TEXT_MUTED};">
+                    <b>Fund Manager(s):</b> {fm_sum} &nbsp;•&nbsp; <b>Benchmark:</b> {sc_sel['benchmark'] or '—'}
                 </div>
-                <div style="margin-top:4px; font-size:0.82rem; color:#6E4E16;"><b>NAVs:</b> {nav_prev}</div>
+                <div style="margin-top:4px; font-size:0.83rem; color:{NAVY_MID}; font-weight:600;">
+                    <b>Published NAVs:</b> {nav_prev or '—'}
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -427,13 +618,13 @@ def main() -> None:
         )
 
         sub_tabs = st.tabs([
-            "1️⃣ Asset Allocation & Cash",
-            "2️⃣ Credit Rating / Market Cap",
-            "3️⃣ Sectoral Allocation",
-            "4️⃣ Corporate Debt / MM",
+            "1️⃣ Asset Allocation",
+            "2️⃣ Rating & Market Cap",
+            "3️⃣ Sectors",
+            "4️⃣ Corp Debt / MM",
             "5️⃣ Govt Securities",
-            "6️⃣ Equity / ETF Holdings",
-            "7️⃣ Top 10 Changes & Static",
+            "6️⃣ Top 10 Holdings",
+            "7️⃣ Portfolio Changes & Static",
         ])
 
         with sub_tabs[0]:
@@ -455,8 +646,8 @@ def main() -> None:
             if cash_cr is not None:
                 mp.append({"Check Point": "Credit Rating 'Cash & Equivalent' (%)", "Published": f"{cash_cr:.2f}%", "Implied ₹ Cr": f"Matches Asset Class ({cash_ac:.2f}%)", "Status": "PASS" if (cash_ac is not None and abs(cash_ac - cash_cr) <= pct_tol) else "MISMATCH"})
             if mp:
-                st.markdown("**🔍 Multi-Point Cash / TREPS Consistency Check**")
-                st.dataframe(pd.DataFrame(mp), use_container_width=True, hide_index=True)
+                st.markdown('<div class="section-bar">🔍 Multi-Point Cash / TREPS Consistency Check</div>', unsafe_allow_html=True)
+                st.dataframe(style_audit_df(pd.DataFrame(mp)), use_container_width=True, hide_index=True)
 
         with sub_tabs[1]:
             cr_sub = sc_deep[sc_deep["Section"] == "Credit Rating"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
@@ -507,7 +698,8 @@ def main() -> None:
             if not raw_p.empty:
                 crw = raw_p[raw_p["Asset Type Code"].astype(str).str.strip().isin(["NCD", "CD", "CP"])]
                 if not crw.empty:
-                    st.dataframe(crw[["Asset Type", "ISIN_code", "Security Name", "% to NAV", "Days to Maturity"]], use_container_width=True, hide_index=True)
+                    st.markdown('<div class="section-bar">📋 Full Portfolio Corporate Debt / Money Market Instruments</div>', unsafe_allow_html=True)
+                    st.dataframe(style_audit_df(crw[["Asset Type", "ISIN_code", "Security Name", "% to NAV", "Days to Maturity"]]), use_container_width=True, hide_index=True)
 
         with sub_tabs[4]:
             g_sub = t10_sub[t10_sub["Bucket"] == "Govt Securities"].drop(columns=["Bucket"]) if not t10_sub.empty else pd.DataFrame()
@@ -519,7 +711,8 @@ def main() -> None:
             if not raw_p.empty:
                 grw = raw_p[raw_p["Asset Type Code"].astype(str).str.strip().isin(["GSE", "TBL"])]
                 if not grw.empty:
-                    st.dataframe(grw[["Asset Type", "ISIN_code", "Security Name", "% to NAV", "Days to Maturity"]], use_container_width=True, hide_index=True)
+                    st.markdown('<div class="section-bar">🏛️ Full Portfolio Govt Securities & Treasury Bills</div>', unsafe_allow_html=True)
+                    st.dataframe(style_audit_df(grw[["Asset Type", "ISIN_code", "Security Name", "% to NAV", "Days to Maturity"]]), use_container_width=True, hide_index=True)
 
         with sub_tabs[5]:
             if not t10_sub.empty:
@@ -543,7 +736,7 @@ def main() -> None:
             else:
                 st.info("No Major Portfolio Changes found for this scheme.")
 
-            st.markdown("**📜 Static / Addendum & Fund Manager Verification**")
+            st.markdown('<div class="section-bar">📜 Static / Addendum & Fund Manager Verification</div>', unsafe_allow_html=True)
             st_rows = [
                 {"Field": "Type of Scheme", "PDF Value": sc_sel["type_of_scheme"] or "—"},
                 {"Field": "Date of Allotment", "PDF Value": sc_sel["allotment_date"] or "—"},
@@ -555,7 +748,7 @@ def main() -> None:
             ]
             if sc_sel["bse_code"] or sc_sel["nse_symbol"]:
                 st_rows.append({"Field": "Exchange Codes", "PDF Value": f"BSE: {sc_sel['bse_code']} | NSE: {sc_sel['nse_symbol']}"})
-            st.dataframe(pd.DataFrame(st_rows), use_container_width=True, hide_index=True)
+            st.dataframe(style_audit_df(pd.DataFrame(st_rows)), use_container_width=True, hide_index=True)
 
     with tabs[3]:
         ps1, ps2, ps3 = st.tabs(["📊 FY Absolute Return Charts", "🗓️ SIP XIRR Table (Page 2)", "🚀 Scheme Returns Table"])
