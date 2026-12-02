@@ -109,10 +109,11 @@ st.markdown(
         }}
         div[data-baseweb="tab-list"] {{
             gap: 6px; background-color: {BRAND_CHAMPAGNE}; padding: 6px; border-radius: 10px;
+            flex-wrap: wrap !important;
         }}
         button[data-baseweb="tab"] {{
             background-color: {BRAND_IVORY} !important; border-radius: 7px !important;
-            padding: 8px 14px !important; font-weight: 700 !important;
+            padding: 7px 12px !important; font-weight: 700 !important;
             color: {BRAND_DARK} !important; border: 1px solid {BRAND_TAN} !important;
         }}
         button[data-baseweb="tab"][aria-selected="true"] {{
@@ -172,6 +173,9 @@ def style_audit_df(df: pd.DataFrame):
     styler = df.style.apply(highlight_total_row, axis=1)
     if "Status" in df.columns:
         styler = styler.map(highlight_status, subset=["Status"])
+    num_fmt = {col: "{:.2f}" for col in ["Excel (%)", "PDF (%)", "Diff (%)"] if col in df.columns}
+    if num_fmt:
+        styler = styler.format(num_fmt, na_rep="—")
     return styler
 
 
@@ -220,73 +224,24 @@ def main() -> None:
         st.markdown("### 📂 Monthly Audit Inputs")
         status_placeholder = st.empty()
 
-        pdf_file = st.file_uploader(
-            "1️⃣ Published Factsheet PDF",
-            type=["pdf"],
-            key="up_pdf",
-        )
+        pdf_file = st.file_uploader("1️⃣ Published Factsheet PDF", type=["pdf"], key="up_pdf")
 
         st.markdown("---")
         st.markdown("### 📊 Separate Master Excel Uploaders")
 
-        xl_nav_aum_ter = st.file_uploader(
-            "2️⃣ NAV, AUM, AAUM & TER Master",
-            type=["xlsx", "xls"],
-            key="up_nav_aum_ter",
-            help="e.g. NAV_AUM_AAUM_TER.xlsx (nav, aum, aaum, expense ratio, riskometers, portfolios)",
-        )
-        xl_top10_chg = st.file_uploader(
-            "3️⃣ Top 10 Holdings & Portfolio Changes",
-            type=["xlsx", "xls"],
-            key="up_top10_chg",
-            help="e.g. The Wealth (top 10 & changes in portfolios)-OCT26.xlsx",
-        )
-        xl_sectors_ac = st.file_uploader(
-            "4️⃣ Top 10 Sectors & Asset Class",
-            type=["xlsx", "xls"],
-            key="up_sectors_ac",
-            help="e.g. The Wealth (top 10 sectors & asset class).xlsx",
-        )
-        xl_mcap = st.file_uploader(
-            "5️⃣ Market Capitalization (mCAP) Data",
-            type=["xlsx", "xls"],
-            key="up_mcap",
-            help="e.g. The Wealth (mCAP DATA)-OCT26.xlsx",
-        )
-        xl_quants = st.file_uploader(
-            "6️⃣ Quants Master (Duration, YTM, Turnover)",
-            type=["xlsx", "xls"],
-            key="up_quants",
-            help="e.g. Quants Master.xlsx",
-        )
-        xl_fy_charts = st.file_uploader(
-            "7️⃣ Financial Year (FY) Charts",
-            type=["xlsx", "xls"],
-            key="up_fy",
-            help="e.g. TWC FY Charts.xlsx",
-        )
-        xl_sip = st.file_uploader(
-            "8️⃣ SIP Performance (XIRR) Format",
-            type=["xlsx", "xls"],
-            key="up_sip",
-            help="e.g. Wealth Company SIP Factsheet Format Oct 2026.xlsx",
-        )
-        xl_extra = st.file_uploader(
-            "➕ Extra / Addendum Excel (Optional)",
-            type=["xlsx", "xls"],
-            accept_multiple_files=True,
-            key="up_extra",
-            help="Upload any additional performance or static master sheets if needed.",
-        )
+        xl_nav_aum_ter = st.file_uploader("2️⃣ NAV, AUM, AAUM & TER Master", type=["xlsx", "xls"], key="up_nav_aum_ter")
+        xl_top10_chg = st.file_uploader("3️⃣ Top 10 Holdings & Portfolio Changes", type=["xlsx", "xls"], key="up_top10_chg")
+        xl_sectors_ac = st.file_uploader("4️⃣ Top 10 Sectors & Asset Class", type=["xlsx", "xls"], key="up_sectors_ac")
+        xl_mcap = st.file_uploader("5️⃣ Market Capitalization (mCAP) Data", type=["xlsx", "xls"], key="up_mcap")
+        xl_quants = st.file_uploader("6️⃣ Quants Master (Duration, YTM, Turnover)", type=["xlsx", "xls"], key="up_quants")
+        xl_fy_charts = st.file_uploader("7️⃣ Financial Year (FY) Charts", type=["xlsx", "xls"], key="up_fy")
+        xl_sip = st.file_uploader("8️⃣ SIP Performance (XIRR) Format", type=["xlsx", "xls"], key="up_sip")
+        xl_extra = st.file_uploader("➕ Extra / Addendum Excel (Optional)", type=["xlsx", "xls"], accept_multiple_files=True, key="up_extra")
 
         single_slots = [
-            ("NAV/AUM/TER", xl_nav_aum_ter),
-            ("Top 10 & Changes", xl_top10_chg),
-            ("Sectors & Asset Class", xl_sectors_ac),
-            ("mCAP Data", xl_mcap),
-            ("Quants Master", xl_quants),
-            ("FY Charts", xl_fy_charts),
-            ("SIP Format", xl_sip),
+            ("NAV/AUM/TER", xl_nav_aum_ter), ("Top 10 & Changes", xl_top10_chg),
+            ("Sectors & Asset Class", xl_sectors_ac), ("mCAP Data", xl_mcap),
+            ("Quants Master", xl_quants), ("FY Charts", xl_fy_charts), ("SIP Format", xl_sip),
         ]
         uploaded_cnt = sum(1 for _, f in single_slots if f is not None)
         pdf_badge = "✅ PDF Ready" if pdf_file else "⏳ PDF Pending"
@@ -302,7 +257,6 @@ def main() -> None:
         st.markdown("---")
         excluded_input = st.text_input("🚫 Exclude Obsolete Schemes (comma-separated)", value="")
 
-    # Collect all uploaded Excel files from individual slots
     excel_payloads: List[Tuple[str, bytes]] = []
     for _, f_obj in single_slots:
         if f_obj is not None:
@@ -312,8 +266,7 @@ def main() -> None:
 
     if not pdf_file:
         st.info(
-            "👈 **Getting Started:** Left sidebar mein **1️⃣ Published Factsheet PDF** aur niche ke **7 dedicated Master Excel uploaders (2️⃣–8️⃣)** mein apni monthly files upload karein. "
-            "Har mahine file ka naam kuch bhi ho (`OCT26`, `NOV26`, etc.), engine khud unke andar ki sheets aur saari active schemes ko auto-detect kar lega."
+            "👈 **Getting Started:** Left sidebar mein **1️⃣ Published Factsheet PDF** aur niche ke **7 dedicated Master Excel uploaders (2️⃣–8️⃣)** mein apni monthly files upload karein."
         )
         return
 
@@ -327,7 +280,7 @@ def main() -> None:
 
     schemes, order = pdf_data["schemes"], pdf_data["scheme_order"]
     if not order:
-        st.error("⚠️ Uploaded PDF mein koi 'The Wealth Company' scheme page detect nahi hua. Kripya sahi Factsheet PDF upload karein.")
+        st.error("⚠️ Uploaded PDF mein koi 'The Wealth Company' scheme page detect nahi hua.")
         return
 
     target_iso = pdf_data["report_dt"].isoformat() if pdf_data["report_dt"] else None
@@ -336,7 +289,10 @@ def main() -> None:
         master = parse_master_excels(excel_payloads, target_iso)
         audits: Dict[str, pd.DataFrame] = build_all_audits(pdf_data, master, pct_tol=pct_tol, nav_tol=nav_tol)
 
-    all_dfs = [audits["nav_df"], audits["aum_df"], audits["fy_df"], audits["sip_df"], audits["quant_df"], audits["deep_df"]]
+    all_dfs = [
+        audits["nav_df"], audits["aum_df"], audits["fy_df"], audits["sip_df"],
+        audits["quant_df"], audits["deep_df"], audits.get("changes_df", pd.DataFrame()),
+    ]
     valid_dfs = [d for d in all_dfs if d is not None and not d.empty and "Status" in d.columns]
     total_checks = sum(len(d) for d in valid_dfs)
     total_pass = sum(int(d["Status"].astype(str).str.upper().isin(["PASS", "MATCH"]).sum()) for d in valid_dfs)
@@ -564,18 +520,27 @@ def main() -> None:
                 st.info("No Top 10 Holdings found.")
 
         with sub_tabs[6]:
-            chg_sub = sc_deep[sc_deep["Section"].astype(str).str.startswith("Major Changes")].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
+            st.markdown('<div class="section-bar">🔄 Page 2 — Major Changes w.r.t. Previous Month (Added vs. Deleted / Reduced)</div>', unsafe_allow_html=True)
+            all_chg = audits.get("changes_df", pd.DataFrame())
+            chg_sub = (
+                all_chg[all_chg["Scheme Code"] == sc_sel["scheme_code"]].drop(columns=["Scheme Code", "Fund Name"]).copy()
+                if (not all_chg.empty and "Scheme Code" in all_chg.columns)
+                else pd.DataFrame()
+            )
             if not chg_sub.empty:
                 render_metric_pills(chg_sub)
                 st.dataframe(style_audit_df(chg_sub), use_container_width=True, hide_index=True)
+            else:
+                st.info("No Major Portfolio Changes found for this scheme.")
+
             st.markdown("**📜 Static / Addendum & Fund Manager Verification**")
             st_rows = [
                 {"Field": "Type of Scheme", "PDF Value": sc_sel["type_of_scheme"] or "—"},
                 {"Field": "Date of Allotment", "PDF Value": sc_sel["allotment_date"] or "—"},
                 {"Field": "Benchmark Index", "PDF Value": sc_sel["benchmark"] or "—"},
                 {"Field": "Fund Managers", "PDF Value": fm_sum},
-                {"Field": "Footnote Scheme Counts", "PDF Value": ", ".join(f"{k}: {v}" for k, v in sc_sel["footnote_manager_counts"].items()) or "N/A (<6M)"},
-                {"Field": "Min Investment", "PDF Value": f"SIP: {sc_sel['min_sip']} | Lumpsum: {sc_sel['min_lumpsum']}"},
+                {"Field": "Footnote Scheme Counts", "PDF Value": ", ".join(f"{k}: {v} schemes" for k, v in sc_sel["footnote_manager_counts"].items()) or "N/A (<6M)"},
+                {"Field": "Min Investment", "PDF Value": f"SIP: {sc_sel['min_sip'] or '—'} | Lumpsum: {sc_sel['min_lumpsum'] or '—'}"},
                 {"Field": "Exit Load", "PDF Value": sc_sel["exit_load"] or "—"},
             ]
             if sc_sel["bse_code"] or sc_sel["nse_symbol"]:
