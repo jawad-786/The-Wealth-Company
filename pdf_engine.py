@@ -111,14 +111,11 @@ def split_concatenated_decimals(token_str: str) -> List[float]:
     return [float(m) for m in re.findall(r"-?\d+\.\d{2}", str(token_str))]
 
 
-def extract_plumber_coords(pl_page: pdfplumber.page.Page) -> List[Dict[str, Any]]:
-    """Extracts words with exact PDF bottom-up (x, y) coordinates using pdfplumber (version-proof)."""
+def extract_plumber_coords(pl_page: Any) -> List[Dict[str, Any]]:
     page_h = float(pl_page.height)
     words = pl_page.extract_words(x_tolerance=2.5, y_tolerance=2.5, keep_blank_chars=False)
     if not words:
         return []
-
-    # Group words on the same horizontal line & close x-proximity into clean phrases
     words_sorted = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
     merged: List[Dict[str, Any]] = []
     for w in words_sorted:
@@ -133,13 +130,8 @@ def extract_plumber_coords(pl_page: pdfplumber.page.Page) -> List[Dict[str, Any]
         if not txt:
             continue
         y_bot = page_h - float(w["bottom"])
-        x0 = float(w["x0"])
-        x1 = float(w["x1"])
-        if (
-            merged
-            and abs(merged[-1]["top"] - float(w["top"])) <= 2.8
-            and 0 <= (x0 - merged[-1]["x1"]) <= 10.0
-        ):
+        x0, x1 = float(w["x0"]), float(w["x1"])
+        if merged and abs(merged[-1]["top"] - float(w["top"])) <= 2.8 and 0 <= (x0 - merged[-1]["x1"]) <= 10.0:
             merged[-1]["text"] += " " + txt
             merged[-1]["x1"] = x1
         else:
@@ -147,6 +139,7 @@ def extract_plumber_coords(pl_page: pdfplumber.page.Page) -> List[Dict[str, Any]
     return merged
 
 
+@st.cache_data(show_spinner=False)
 def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
     reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
     pl_pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
@@ -159,35 +152,19 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
         for p_idx, pl_page in enumerate(pl_pdf.pages):
             py_text = reader.pages[p_idx].extract_text() or ""
             pl_text = pl_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
-            # Use pypdf stream for multi-column block regexes, fallback to pdfplumber text
             raw_text = (py_text if len(py_text) > 200 else pl_text)
-            raw_text = (
-                raw_text.replace("/uniFB06", "st")
-                .replace("\uf097", "•")
-                .replace("‘", "'")
-                .replace("’", "'")
-            )
-            pl_clean = (
-                pl_text.replace("/uniFB06", "st")
-                .replace("\uf097", "•")
-                .replace("‘", "'")
-                .replace("’", "'")
-            )
+            raw_text = raw_text.replace("/uniFB06", "st").replace("\uf097", "•").replace("‘", "'").replace("’", "'")
+            pl_clean = pl_text.replace("/uniFB06", "st").replace("\uf097", "•").replace("‘", "'").replace("’", "'")
 
             coords = extract_plumber_coords(pl_page)
             if not coords and len(raw_text) < 40:
                 continue
 
-            # Robust Scheme Title Detection (Top 16% of page via pdfplumber words + regex fallback)
             title_line = ""
             top_phrases = sorted([it for it in coords if it["top"] < 110 and it["x"] < 420], key=lambda d: (d["top"], d["x"]))
             for it in top_phrases:
                 tc = it["text"].strip()
-                m_t = re.search(
-                    r"(The\s+Wealth\s+Company\s+[A-Za-z0-9 &\-]+?(?:Fund|ETF\s+FOF|Gold\s+ETF|ETF|FOF))",
-                    tc,
-                    re.IGNORECASE,
-                )
+                m_t = re.search(r"(The\s+Wealth\s+Company\s+[A-Za-z0-9 &\-]+?(?:Fund|ETF\s+FOF|Gold\s+ETF|ETF|FOF))", tc, re.IGNORECASE)
                 if m_t:
                     cand = re.sub(r"\s*MUTUAL\s+FUND\s*$", "", m_t.group(1), flags=re.IGNORECASE).strip()
                     if " - " not in cand and "Growth" not in cand:
@@ -197,11 +174,7 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
             if not title_line:
                 for src_txt in (pl_clean, raw_text):
                     for ln in [x.strip() for x in src_txt.split("\n") if x.strip()][:15]:
-                        m_t2 = re.match(
-                            r"^(The\s+Wealth\s+Company\s+[A-Za-z0-9 &]+?(?:Fund|ETF\s+FOF|ETF|FOF))(?:\s+MUTUAL\s+FUND)?$",
-                            ln,
-                            re.IGNORECASE,
-                        )
+                        m_t2 = re.match(r"^(The\s+Wealth\s+Company\s+[A-Za-z0-9 &]+?(?:Fund|ETF\s+FOF|ETF|FOF))(?:\s+MUTUAL\s+FUND)?$", ln, re.IGNORECASE)
                         if m_t2 and " - " not in ln and "Growth" not in ln:
                             title_line = m_t2.group(1).strip()
                             break
@@ -226,50 +199,16 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
 
             if ckey not in schemes:
                 schemes[ckey] = {
-                    "canon_key": ckey,
-                    "scheme_code": KNOWN_SCHEME_CODES.get(ckey, ckey[:4].upper()),
-                    "fund_name": title_line,
-                    "category": "Equity",
-                    "pdf_pages": [],
-                    "printed_pages": [],
-                    "type_of_scheme": "",
-                    "allotment_date": "",
-                    "allotment_dt": None,
-                    "age_months": None,
-                    "benchmark": "",
-                    "navs": {},
-                    "aum_date": "",
-                    "aum_cr": None,
-                    "aaum_date": "",
-                    "aaum_cr": None,
-                    "fund_managers": [],
-                    "footnote_manager_counts": {},
-                    "exit_load": "",
-                    "min_sip": "",
-                    "min_lumpsum": "",
-                    "ter_regular": None,
-                    "ter_regular_raw": "",
-                    "ter_direct": None,
-                    "ter_direct_raw": "",
-                    "scheme_riskometer": "",
-                    "benchmark_riskometer": "",
-                    "returns_heading": "",
-                    "returns_table": {},
-                    "fy_chart": {},
-                    "top_10_holdings": [],
-                    "sectors": [],
-                    "market_cap": {},
-                    "asset_class": {},
-                    "credit_rating": {},
-                    "quants": {},
-                    "bse_code": "",
-                    "nse_symbol": "",
-                    "major_changes": [],
-                    "ter_change": {},
-                    "riskometer_change": {},
-                    "credit_quality_change": [],
-                    "sip_table": {},
-                    "prc_matrix": "",
+                    "canon_key": ckey, "scheme_code": KNOWN_SCHEME_CODES.get(ckey, ckey[:4].upper()),
+                    "fund_name": title_line, "category": "Equity", "pdf_pages": [], "printed_pages": [],
+                    "type_of_scheme": "", "allotment_date": "", "allotment_dt": None, "age_months": None,
+                    "benchmark": "", "navs": {}, "aum_date": "", "aum_cr": None, "aaum_date": "", "aaum_cr": None,
+                    "fund_managers": [], "footnote_manager_counts": {}, "exit_load": "", "min_sip": "", "min_lumpsum": "",
+                    "ter_regular": None, "ter_regular_raw": "", "ter_direct": None, "ter_direct_raw": "",
+                    "scheme_riskometer": "", "benchmark_riskometer": "", "returns_heading": "", "returns_table": {},
+                    "fy_chart": {}, "top_10_holdings": [], "sectors": [], "market_cap": {}, "asset_class": {},
+                    "credit_rating": {}, "quants": {}, "bse_code": "", "nse_symbol": "", "major_changes": [],
+                    "ter_change": {}, "riskometer_change": {}, "credit_quality_change": [], "sip_table": {}, "prc_matrix": "",
                 }
                 scheme_order.append(ckey)
 
@@ -279,19 +218,11 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                 sc["printed_pages"].append(printed_page)
 
             if is_page1:
-                # Left column items (x < 178) sorted top-to-bottom for rock-solid Fund Details extraction
-                left_col_lines = [
-                    it["text"]
-                    for it in sorted([c for c in coords if c["x"] < 178], key=lambda d: (round(d["top"], 1), d["x"]))
-                ]
+                left_col_lines = [it["text"] for it in sorted([c for c in coords if c["x"] < 178], key=lambda d: (round(d["top"], 1), d["x"]))]
                 left_col_txt = "\n".join(left_col_lines)
 
                 for src in (raw_text, pl_clean):
-                    m_type = re.search(
-                        r"Type of Scheme:\s*(.+?)(?=Product labeling:|0\d|\n\d{2}\n|MUTUAL FUND)",
-                        src,
-                        re.DOTALL,
-                    )
+                    m_type = re.search(r"Type of Scheme:\s*(.+?)(?=Product labeling:|0\d|\n\d{2}\n|MUTUAL FUND)", src, re.DOTALL)
                     if m_type:
                         sc["type_of_scheme"] = re.sub(r"\s+", " ", m_type.group(1)).strip()
                         break
@@ -310,12 +241,10 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         sc["benchmark"] = re.sub(r"\s+", " ", m_bm.group(1)).strip()
                         break
 
-                # NAV Extraction (Coordinate row-stitching in left column + regex fallback)
                 nav_y_hdr = next((c["top"] for c in coords if c["x"] < 178 and c["text"] == "NAV"), None)
                 aum_y_hdr = next((c["top"] for c in coords if c["x"] < 178 and "AUM as on" in c["text"]), None)
                 if nav_y_hdr is not None and aum_y_hdr is not None:
                     nav_zone = [c for c in coords if c["x"] < 178 and (nav_y_hdr + 2) < c["top"] < (aum_y_hdr - 2)]
-                    # Group by row top (~3pt)
                     n_rows: List[List[Dict[str, Any]]] = []
                     for nz in sorted(nav_zone, key=lambda d: (d["top"], d["x"])):
                         if n_rows and abs(n_rows[-1][0]["top"] - nz["top"]) <= 3.5:
@@ -338,10 +267,7 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
 
                 for src in (left_col_txt, raw_text, pl_clean):
                     if sc["aum_cr"] is None:
-                        m_aum = re.search(
-                            r"(?<!A)AUM as on\s+(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s*'?\s*\d{2,4})\s*[`₹]?\s*(\d[\d,]*\.\d{2})\s*Crore",
-                            src,
-                        )
+                        m_aum = re.search(r"(?<!A)AUM as on\s+(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s*'?\s*\d{2,4})\s*[`₹]?\s*(\d[\d,]*\.\d{2})\s*Crore", src)
                         if m_aum:
                             sc["aum_date"] = re.sub(r"\s+", " ", m_aum.group(1)).strip()
                             sc["aum_cr"] = float(m_aum.group(2).replace(",", ""))
@@ -349,40 +275,24 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                             if dt_r:
                                 report_dates_found.append(dt_r)
                     if sc["aaum_cr"] is None:
-                        m_aaum = re.search(
-                            r"AAUM as on\s+(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s*'?\s*\d{2,4})\s*[`₹]?\s*(\d[\d,]*\.\d{2})\s*Crore",
-                            src,
-                        )
+                        m_aaum = re.search(r"AAUM as on\s+(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s*'?\s*\d{2,4})\s*[`₹]?\s*(\d[\d,]*\.\d{2})\s*Crore", src)
                         if m_aaum:
                             sc["aaum_date"] = re.sub(r"\s+", " ", m_aaum.group(1)).strip()
                             sc["aaum_cr"] = float(m_aaum.group(2).replace(",", ""))
 
                 flat_txt = re.sub(r"\s+", " ", f"{raw_text} {pl_clean}")
-                m_srisk = re.search(
-                    r"The risk of the Scheme\s+is\s+(Low to Moderate|Moderately High|Very High|Moderate|High|Low)",
-                    flat_txt,
-                    re.IGNORECASE,
-                )
+                m_srisk = re.search(r"The risk of the Scheme\s+is\s+(Low to Moderate|Moderately High|Very High|Moderate|High|Low)", flat_txt, re.IGNORECASE)
                 if m_srisk:
                     sc["scheme_riskometer"] = m_srisk.group(1).strip()
 
-                m_brisk = re.search(
-                    r"The risk of the Benchmark\s*\(.+?\)\s*is\s+(Low to Moderate|Moderately High|Very High|Moderate|High|Low)",
-                    flat_txt,
-                    re.IGNORECASE,
-                )
+                m_brisk = re.search(r"The risk of the Benchmark\s*\(.+?\)\s*is\s+(Low to Moderate|Moderately High|Very High|Moderate|High|Low)", flat_txt, re.IGNORECASE)
                 if m_brisk:
                     sc["benchmark_riskometer"] = m_brisk.group(1).strip()
 
-                for fm_name, fm_exp, fm_since in re.findall(
-                    r"((?:Ms\.|Mr\.|Mrs\.|Dr\.)\s+[A-Za-z .()]+?)\nTotal Experience\s+([^\n]+)\nManaging Since\s+([^\n]+)",
-                    left_col_txt + "\n" + raw_text,
-                ):
+                for fm_name, fm_exp, fm_since in re.findall(r"((?:Ms\.|Mr\.|Mrs\.|Dr\.)\s+[A-Za-z .()]+?)\nTotal Experience\s+([^\n]+)\nManaging Since\s+([^\n]+)", left_col_txt + "\n" + raw_text):
                     nm_clean = fm_name.strip()
                     if not any(x["name"] == nm_clean for x in sc["fund_managers"]):
-                        sc["fund_managers"].append(
-                            {"name": nm_clean, "experience": fm_exp.strip(), "managing_since": fm_since.strip()}
-                        )
+                        sc["fund_managers"].append({"name": nm_clean, "experience": fm_exp.strip(), "managing_since": fm_since.strip()})
 
                 m_fn = re.search(r"The total number of schemes managed by\s+(.+?)\.", flat_txt)
                 if m_fn:
@@ -391,15 +301,10 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
 
                 for src in (left_col_txt, raw_text):
                     if not sc["ter_regular_raw"]:
-                        m_ter = re.search(
-                            r"Regular\s+(-|\d+\.\d{2}%?)\s*\nDirect\s+(-|\d+\.\d{2}%?)",
-                            src,
-                        )
+                        m_ter = re.search(r"Regular\s+(-|\d+\.\d{2}%?)\s*\nDirect\s+(-|\d+\.\d{2}%?)", src)
                         if m_ter:
-                            sc["ter_regular_raw"] = m_ter.group(1).strip()
-                            sc["ter_direct_raw"] = m_ter.group(2).strip()
-                            sc["ter_regular"] = safe_float(sc["ter_regular_raw"])
-                            sc["ter_direct"] = safe_float(sc["ter_direct_raw"])
+                            sc["ter_regular_raw"], sc["ter_direct_raw"] = m_ter.group(1).strip(), m_ter.group(2).strip()
+                            sc["ter_regular"], sc["ter_direct"] = safe_float(sc["ter_regular_raw"]), safe_float(sc["ter_direct_raw"])
 
                 m_sip_min = re.search(r"SIP Amount:\s*([^\n]+)", left_col_txt + "\n" + raw_text)
                 if m_sip_min:
@@ -411,26 +316,17 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                 if m_exit:
                     sc["exit_load"] = re.sub(r"\s+", " ", m_exit.group(1)).strip()
 
-                # Performance Returns Table
                 for src in (raw_text, pl_clean):
                     m_perf_hdr = re.search(r"(Compounded|Simple)\s+Annualised Returns\*", src)
                     if m_perf_hdr:
                         sc["returns_heading"] = f"{m_perf_hdr.group(1)} Annualised Returns"
                         for period_lbl in ["1 Year", "3 Year", "5 Year", "Since Inception"]:
-                            m_pr = re.search(
-                                rf"{period_lbl}\s+(-?\d+\.\d{{2}}|NA|-)\s+(-?\d+\.\d{{2}}|NA|-)?\s*(-?\d+\.\d{{2}}|NA|-)",
-                                src,
-                            )
+                            m_pr = re.search(rf"{period_lbl}\s+(-?\d+\.\d{{2}}|NA|-)\s+(-?\d+\.\d{{2}}|NA|-)?\s*(-?\d+\.\d{{2}}|NA|-)", src)
                             if m_pr:
                                 g1, g2, g3 = m_pr.group(1), m_pr.group(2), m_pr.group(3)
-                                sc["returns_table"][period_lbl] = {
-                                    "Regular": g1,
-                                    "Direct": "-" if not g2 else g2,
-                                    "Benchmark": g3,
-                                }
+                                sc["returns_table"][period_lbl] = {"Regular": g1, "Direct": "-" if not g2 else g2, "Benchmark": g3}
                         break
 
-                # FY Chart (Center Column 175 <= x <= 435, 430 <= y <= 575)
                 fy_items = [it for it in coords if 175 <= it["x"] <= 435 and 430 <= it["y"] <= 575]
                 if any("FY 25-26" in it["text"] or "FY 26-27" in it["text"] for it in fy_items):
                     x_fy_labels = [it["x"] for it in fy_items if "FY 25-26" in it["text"]]
@@ -443,22 +339,12 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                     bar_pcts.sort(key=lambda pair: pair[0])
                     vals_only = [v for _, v in bar_pcts]
                     if ckey == "goldetf" and len(vals_only) == 4:
-                        sc["fy_chart"] = {
-                            "FY 25-26": {"Regular": vals_only[0], "Direct": None, "Benchmark": vals_only[1]},
-                            "FY 26-27": {"Regular": vals_only[2], "Direct": None, "Benchmark": vals_only[3]},
-                        }
+                        sc["fy_chart"] = {"FY 25-26": {"Regular": vals_only[0], "Direct": None, "Benchmark": vals_only[1]}, "FY 26-27": {"Regular": vals_only[2], "Direct": None, "Benchmark": vals_only[3]}}
                     elif len(vals_only) == 6:
-                        sc["fy_chart"] = {
-                            "FY 25-26": {"Regular": vals_only[0], "Direct": vals_only[1], "Benchmark": vals_only[2]},
-                            "FY 26-27": {"Regular": vals_only[3], "Direct": vals_only[4], "Benchmark": vals_only[5]},
-                        }
+                        sc["fy_chart"] = {"FY 25-26": {"Regular": vals_only[0], "Direct": vals_only[1], "Benchmark": vals_only[2]}, "FY 26-27": {"Regular": vals_only[3], "Direct": vals_only[4], "Benchmark": vals_only[5]}}
 
-                # Top 10 Holdings (Coordinate-scoped center box 180 <= x <= 435)
                 y_t10_hdr = next((it["top"] for it in coords if 175 <= it["x"] <= 435 and "Top 10 Holdings" in it["text"]), None)
-                y_sec_hdr = next(
-                    (it["top"] for it in coords if 175 <= it["x"] <= 435 and "Allocation of Net Asset" in it["text"]),
-                    None,
-                )
+                y_sec_hdr = next((it["top"] for it in coords if 175 <= it["x"] <= 435 and "Allocation of Net Asset" in it["text"]), None)
                 if y_t10_hdr is not None:
                     t10_low = (y_sec_hdr - 4.0) if y_sec_hdr else (y_t10_hdr + 145.0)
                     t10_zone = [it for it in coords if 180 <= it["x"] <= 435 and (y_t10_hdr + 4) < it["top"] < t10_low]
@@ -474,10 +360,9 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         if mh and mh.group(1).strip() not in {"-", "- -", "Top 10 Holdings % to NAV"}:
                             sc["top_10_holdings"].append({"security": mh.group(1).strip(), "pct": float(mh.group(2))})
 
-                # Sector Allocation / Debt Asset Class Bar Chart (Center Column below y_sec_hdr)
                 if y_sec_hdr is not None:
                     y_perf_hdr = next(
-                        (it["top"] for it in coords if 175 <= it["x"] <= 435 and it["top"] > y_sec_hdr and ("Fund Performance" in it["text"] or "Annualised Returns" in it["text"] or "Compound" in it["text"] or "Simple" in it["text"])),
+                        (it["top"] for it in coords if 175 <= it["x"] <= 435 and it["top"] > y_sec_hdr and any(k in it["text"] for k in ["Fund Performance", "Annualised Returns", "Compound", "Simple"])),
                         float(pl_page.height) - 25.0,
                     )
                     sec_zone = [it for it in coords if 180 <= it["x"] <= 435 and (y_sec_hdr + 4) < it["top"] < (y_perf_hdr - 4)]
@@ -502,15 +387,12 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         elif not re.fullmatch(r"[\d.\s%]+", r_s):
                             pending_lbl = f"{pending_lbl} {r_s}".strip()
 
-                    if parsed_bars:
+                    for b_nm, b_vl in parsed_bars:
                         if is_sector_chart:
-                            for s_nm, s_vl in parsed_bars:
-                                sc["sectors"].append({"sector": s_nm, "pct": s_vl})
+                            sc["sectors"].append({"sector": b_nm, "pct": b_vl})
                         else:
-                            for a_nm, a_vl in parsed_bars:
-                                sc["asset_class"][a_nm] = a_vl
+                            sc["asset_class"][b_nm] = b_vl
 
-                # Right-Column Donut Charts (x > 430)
                 right_items = [it for it in coords if it["x"] > 430 and 130 <= it["y"] <= 510]
                 y_mcap = next((it["y"] for it in right_items if "Market Capitalization" in it["text"]), None)
                 y_cred = next((it["y"] for it in right_items if "Credit Rating" in it["text"]), None)
@@ -524,17 +406,11 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                             for idx_n, nv in enumerate(split_concatenated_decimals(it["text"])):
                                 mcap_nums.append({"x": it["x"] + idx_n * 18.0, "y": it["y"], "val": nv})
                     if len(mcap_nums) == 4:
-                        cx = 508.0
-                        cy = (max(i["y"] for i in mcap_nums) + min(i["y"] for i in mcap_nums)) / 2.0
+                        cx, cy = 508.0, (max(i["y"] for i in mcap_nums) + min(i["y"] for i in mcap_nums)) / 2.0
                         for item in mcap_nums:
                             item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
                         ms = sorted(mcap_nums, key=lambda d: d["angle"])
-                        sc["market_cap"] = {
-                            "Large Cap": ms[0]["val"],
-                            "Mid Cap": ms[1]["val"],
-                            "Small Cap": ms[2]["val"],
-                            "Cash, Cash Equivalents And Others": ms[3]["val"],
-                        }
+                        sc["market_cap"] = {"Large Cap": ms[0]["val"], "Mid Cap": ms[1]["val"], "Small Cap": ms[2]["val"], "Cash, Cash Equivalents And Others": ms[3]["val"]}
 
                 if y_cred is not None:
                     cred_nums = []
@@ -547,13 +423,7 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         for item in cred_nums:
                             item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
                         cs = sorted(cred_nums, key=lambda d: d["angle"])
-                        sc["credit_rating"] = {
-                            "A1+": cs[0]["val"],
-                            "SOVEREIGN": cs[1]["val"],
-                            "AAA & Equivalent": cs[2]["val"],
-                            "Alternative Investment Fund Units": cs[3]["val"],
-                            "Cash & Cash Equivalent": cs[4]["val"],
-                        }
+                        sc["credit_rating"] = {"A1+": cs[0]["val"], "SOVEREIGN": cs[1]["val"], "AAA & Equivalent": cs[2]["val"], "Alternative Investment Fund Units": cs[3]["val"], "Cash & Cash Equivalent": cs[4]["val"]}
 
                 if y_acls is not None and not sc["asset_class"]:
                     ac_zone = [it for it in right_items if (y_acls - 135.0) <= it["y"] < y_acls]
@@ -562,8 +432,7 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                         for idx_n, nv in enumerate(split_concatenated_decimals(it["text"])):
                             ac_nums.append({"x": it["x"] + idx_n * 12.0, "y": it["y"], "val": nv})
                     if ac_nums:
-                        cx = 508.0
-                        cy = (max(i["y"] for i in ac_nums) + min(i["y"] for i in ac_nums)) / 2.0
+                        cx, cy = 508.0, (max(i["y"] for i in ac_nums) + min(i["y"] for i in ac_nums)) / 2.0
                         for item in ac_nums:
                             item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
                         asort = sorted(ac_nums, key=lambda d: d["angle"])
@@ -572,29 +441,12 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                             sc["asset_class"] = {k0: asort[0]["val"], "Cash & Cash Equivalent": asort[1]["val"]}
                         elif len(asort) == 3:
                             if ckey == "arbitrage":
-                                sc["asset_class"] = {
-                                    "Equity (Hedged)": asort[0]["val"],
-                                    "Mutual Fund Units": asort[1]["val"],
-                                    "Cash & Cash Equivalent": asort[2]["val"],
-                                }
+                                sc["asset_class"] = {"Equity (Hedged)": asort[0]["val"], "Mutual Fund Units": asort[1]["val"], "Cash & Cash Equivalent": asort[2]["val"]}
                             else:
-                                sc["asset_class"] = {
-                                    "Equity Shares": asort[0]["val"],
-                                    "Non Convertible Debentures": asort[1]["val"],
-                                    "Cash & Cash Equivalent": asort[2]["val"],
-                                }
+                                sc["asset_class"] = {"Equity Shares": asort[0]["val"], "Non Convertible Debentures": asort[1]["val"], "Cash & Cash Equivalent": asort[2]["val"]}
                         elif len(asort) == 8 and ckey == "multiasset":
                             vd = [d["val"] for d in asort]
-                            sc["asset_class"] = {
-                                "Equity Shares": vd[0],
-                                "Non Convertible Debentures": vd[1],
-                                "Gold": vd[2],
-                                "Cash & Cash Equivalent": vd[3],
-                                "Silver": vd[4],
-                                "Real Estate Investment Trusts": vd[5],
-                                "Mutual Fund Units": vd[6],
-                                "Commercial Papers": vd[7],
-                            }
+                            sc["asset_class"] = {"Equity Shares": vd[0], "Non Convertible Debentures": vd[1], "Gold": vd[2], "Cash & Cash Equivalent": vd[3], "Silver": vd[4], "Real Estate Investment Trusts": vd[5], "Mutual Fund Units": vd[6], "Commercial Papers": vd[7]}
 
                 q_src = left_col_txt + "\n" + raw_text + "\n" + pl_clean
                 for q_lbl, q_pat in [
@@ -611,13 +463,9 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                     if mq:
                         sc["quants"][q_lbl] = mq.group(1).strip()
 
-                m_ir = re.search(
-                    r"Information Ratio \(1 Year\)\s*\nRegular\s+(-?\d+\.\d+|-)\s*\nDirect\s+(-?\d+\.\d+|-)",
-                    q_src,
-                )
+                m_ir = re.search(r"Information Ratio \(1 Year\)\s*\nRegular\s+(-?\d+\.\d+|-)\s*\nDirect\s+(-?\d+\.\d+|-)", q_src)
                 if m_ir:
-                    sc["quants"]["Information Ratio - Regular"] = m_ir.group(1).strip()
-                    sc["quants"]["Information Ratio - Direct"] = m_ir.group(2).strip()
+                    sc["quants"]["Information Ratio - Regular"], sc["quants"]["Information Ratio - Direct"] = m_ir.group(1).strip(), m_ir.group(2).strip()
 
                 m_bse = re.search(r"BSE script code\s+(\S+)", q_src)
                 if m_bse:
@@ -626,26 +474,14 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                 if m_nse:
                     sc["nse_symbol"] = m_nse.group(1).strip()
 
-if is_page2:
-                y_hdr_chg = next(
-                    (it["y"] for it in coords if "Securities Added" in it["text"] or "Deleted / Reduced" in it["text"]),
-                    712.0,
-                )
+            if is_page2:
+                y_hdr_chg = next((it["y"] for it in coords if "Securities Added" in it["text"] or "Deleted / Reduced" in it["text"]), 712.0)
                 y_stop_chg = next(
-                    (
-                        it["y"]
-                        for it in coords
-                        if any(
-                            s in it["text"]
-                            for s in ["Description/Inference", "Additional Disclosure", "PRC Matrix", "Listing approval", "Sr. No."]
-                        )
-                        and it["y"] < y_hdr_chg - 20
-                    ),
+                    (it["y"] for it in coords if any(s in it["text"] for s in ["Description/Inference", "Additional Disclosure", "PRC Matrix", "Listing approval", "Sr. No."]) and it["y"] < y_hdr_chg - 20),
                     450.0,
                 )
                 chg_zone = [it for it in coords if it["x"] < 298 and (y_stop_chg + 6) < it["y"] < (y_hdr_chg - 3)]
 
-                # Separate right-hand Change % column (x >= 220) from security name columns (x < 220)
                 pct_anchors: List[Dict[str, Any]] = []
                 name_frags: List[Dict[str, Any]] = []
                 for it in chg_zone:
@@ -658,12 +494,7 @@ if is_page2:
                     else:
                         m_glued = re.match(r"^(.+?)\s+(\d+\.\d{2})$", txt_c)
                         if m_glued and it["x"] < 215:
-                            pct_anchors.append({
-                                "y": it["y"],
-                                "pct": float(m_glued.group(2)),
-                                "inline_name": m_glued.group(1).strip(),
-                                "x": it["x"],
-                            })
+                            pct_anchors.append({"y": it["y"], "pct": float(m_glued.group(2)), "inline_name": m_glued.group(1).strip(), "x": it["x"]})
                         elif it["x"] < 225:
                             name_frags.append(it)
 
@@ -676,14 +507,14 @@ if is_page2:
                     lower_mid = (ay + pct_anchors[idx_a + 1]["y"]) / 2.0 if idx_a + 1 < len(pct_anchors) else (y_stop_chg + 4.0)
 
                     matched_frags = [
-                        f for i_f, f in enumerate(name_frags)
+                        (i_f, f) for i_f, f in enumerate(name_frags)
                         if i_f not in used_frag_ids and lower_mid <= f["y"] <= upper_mid and abs(f["y"] - ay) <= 11.5
                     ]
-                    for f in matched_frags:
-                        used_frag_ids.add(name_frags.index(f))
+                    for i_f, _ in matched_frags:
+                        used_frag_ids.add(i_f)
 
-                    matched_frags.sort(key=lambda f: (-round(f["y"], 1), f["x"]))
-                    parts = [f["text"].strip() for f in matched_frags]
+                    frag_objs = sorted([f for _, f in matched_frags], key=lambda f: (-round(f["y"], 1), f["x"]))
+                    parts = [f["text"].strip() for f in frag_objs]
                     if anc["inline_name"]:
                         parts.append(anc["inline_name"])
 
@@ -691,40 +522,19 @@ if is_page2:
                     if not full_nm or full_nm == "-":
                         continue
 
-                    min_x = min([f["x"] for f in matched_frags] + ([anc["x"]] if anc["inline_name"] else [999.0]))
+                    min_x = min([f["x"] for f in frag_objs] + ([anc["x"]] if anc["inline_name"] else [999.0]))
                     side = "Added" if min_x < 140.0 else "Deleted / Reduced"
                     sc["major_changes"].append({"type": side, "security": full_nm, "pct": anc["pct"]})
-                            )
-                    else:
-                        pending_parts = (pending_parts + [row_txt]) if pending_side == side else [row_txt]
-                        pending_side = side
 
                 p2_src = pl_clean + "\n" + raw_text
-                m_tc = re.search(
-                    r"Regular\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)\s*\nDirect\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)",
-                    p2_src,
-                )
+                m_tc = re.search(r"Regular\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)\s*\nDirect\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)", p2_src)
                 if m_tc:
-                    sc["ter_change"] = {
-                        "Regular_Prev": m_tc.group(1),
-                        "Regular_Curr": m_tc.group(2),
-                        "Direct_Prev": m_tc.group(3),
-                        "Direct_Curr": m_tc.group(4),
-                    }
+                    sc["ter_change"] = {"Regular_Prev": m_tc.group(1), "Regular_Curr": m_tc.group(2), "Direct_Prev": m_tc.group(3), "Direct_Curr": m_tc.group(4)}
 
                 risk_pat = r"(Low to Moderate|Moderately High|Very High|Moderate|High|Low)"
-                m_rc = re.search(
-                    rf"Scheme\s+{risk_pat}\s+{risk_pat}\s*\nBenchmark\s+{risk_pat}\s+{risk_pat}",
-                    p2_src,
-                    re.DOTALL | re.IGNORECASE,
-                )
+                m_rc = re.search(rf"Scheme\s+{risk_pat}\s+{risk_pat}\s*\nBenchmark\s+{risk_pat}\s+{risk_pat}", p2_src, re.DOTALL | re.IGNORECASE)
                 if m_rc:
-                    sc["riskometer_change"] = {
-                        "Scheme_Prev": m_rc.group(1),
-                        "Scheme_Curr": m_rc.group(2),
-                        "Benchmark_Prev": m_rc.group(3),
-                        "Benchmark_Curr": m_rc.group(4),
-                    }
+                    sc["riskometer_change"] = {"Scheme_Prev": m_rc.group(1), "Scheme_Curr": m_rc.group(2), "Benchmark_Prev": m_rc.group(3), "Benchmark_Curr": m_rc.group(4)}
 
                 if "Changes in Credit Quality" in p2_src:
                     m_cq = re.search(r"Rating Current\s*Month\s*\n([^\n]+)", p2_src, re.DOTALL)
@@ -738,25 +548,15 @@ if is_page2:
 
                 if "Additional Disclosure by AMC" in p2_src or "Total Amount Invested" in p2_src:
                     sip_data: Dict[str, Any] = {"present": True}
-                    m_inv = re.search(
-                        r"Total Amount Invested.*?\s+([\d,]+|NA)\s+(?:([\d,]+|NA)\s+)?(?:([\d,]+|NA)\s+)?([\d,]+|NA)",
-                        p2_src,
-                    )
+                    m_inv = re.search(r"Total Amount Invested.*?\s+([\d,]+|NA)\s+(?:([\d,]+|NA)\s+)?(?:([\d,]+|NA)\s+)?([\d,]+|NA)", p2_src)
                     if m_inv:
-                        sip_data["Invested_SI"] = safe_float(m_inv.group(1))
-                        sip_data["Invested_1Y"] = safe_float(m_inv.group(4))
+                        sip_data["Invested_SI"], sip_data["Invested_1Y"] = safe_float(m_inv.group(1)), safe_float(m_inv.group(4))
 
-                    m_bm1 = re.search(
-                        r"\n([^\n]+?\(%\)#)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)",
-                        p2_src,
-                    )
+                    m_bm1 = re.search(r"\n([^\n]+?\(%\)#)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)", p2_src)
                     if m_bm1:
                         sip_data["BM_SI"], sip_data["BM_1Y"] = safe_float(m_bm1.group(2)), safe_float(m_bm1.group(3))
 
-                    m_bm2 = re.search(
-                        r"\n([^\n]+?\(%\)##)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)",
-                        p2_src,
-                    )
+                    m_bm2 = re.search(r"\n([^\n]+?\(%\)##)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)", p2_src)
                     if m_bm2:
                         sip_data["AddBM_SI"], sip_data["AddBM_1Y"] = safe_float(m_bm2.group(2)), safe_float(m_bm2.group(3))
 
