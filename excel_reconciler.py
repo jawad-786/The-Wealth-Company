@@ -208,14 +208,17 @@ def parse_master_excels(excel_payloads: List[Tuple[str, bytes]], target_dt_iso: 
                             m["mcap"][ck] = mc
                 m["detected_sources"].append(f"{fname} -> {sname} (Market Cap)")
 
-            elif "issuer name" in cols_low and any("added" in c for c in cols_low):
+           elif "issuer name" in cols_low and any("added" in c for c in cols_low):
                 ck = canonical_scheme_key(sname)
                 if ck:
                     ic = next(c for c in df.columns if "issuer name" in str(c).lower())
                     pc = df.columns[df.columns.get_loc(ic) + 1]
                     ac = next(c for c in df.columns if "added" in str(c).lower())
                     dc = next(c for c in df.columns if "deleted" in str(c).lower() or "reduced" in str(c).lower())
-                    wc = next(c for c in df.columns if "wt" in str(c).lower() or "change" in str(c).lower())
+                    wc_idx = next(i for i, c in enumerate(df.columns) if "wt" in str(c).lower() or "change" in str(c).lower())
+                    wc = df.columns[wc_idx]
+                    act_c = df.columns[wc_idx + 1] if (wc_idx + 1) < len(df.columns) else None
+
                     rp = [safe_float(x) for x in df[pc].dropna() if safe_float(x) is not None]
                     sc1 = 100.0 if (rp and max(abs(x) for x in rp) <= 1.05) else 1.0
                     m["top10_holdings"][ck] = [
@@ -227,11 +230,12 @@ def parse_master_excels(excel_payloads: List[Tuple[str, bytes]], target_dt_iso: 
                     chgs = []
                     for _, r in df.iterrows():
                         wv = safe_float(r[wc])
+                        act_str = str(r[act_c]).strip() if (act_c is not None and pd.notna(r[act_c])) else ""
                         if wv is not None:
                             if pd.notna(r[ac]) and str(r[ac]).strip():
-                                chgs.append({"type": "Added", "security": str(r[ac]).strip(), "pct": wv * sc2})
+                                chgs.append({"type": "Added", "security": str(r[ac]).strip(), "pct": wv * sc2, "action": act_str})
                             elif pd.notna(r[dc]) and str(r[dc]).strip():
-                                chgs.append({"type": "Deleted / Reduced", "security": str(r[dc]).strip(), "pct": wv * sc2})
+                                chgs.append({"type": "Deleted / Reduced", "security": str(r[dc]).strip(), "pct": wv * sc2, "action": act_str})
                     m["major_changes"][ck] = chgs
                 m["detected_sources"].append(f"{fname} -> {sname} (Top 10 & Changes)")
 
