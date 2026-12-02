@@ -626,7 +626,7 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                 if m_nse:
                     sc["nse_symbol"] = m_nse.group(1).strip()
 
-            if is_page2:
+if is_page2:
                 y_hdr_chg = next(
                     (it["y"] for it in coords if "Securities Added" in it["text"] or "Deleted / Reduced" in it["text"]),
                     712.0,
@@ -643,32 +643,57 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                     ),
                     450.0,
                 )
-                left_items = sorted(
-                    [it for it in coords if it["x"] < 295 and (y_stop_chg + 8) < it["y"] < (y_hdr_chg - 4)],
-                    key=lambda d: (-d["y"], d["x"]),
-                )
-                raw_rows: List[List[Dict[str, Any]]] = []
-                for it in left_items:
-                    if raw_rows and abs(raw_rows[-1][0]["y"] - it["y"]) <= 4.0:
-                        raw_rows[-1].append(it)
-                    else:
-                        raw_rows.append([it])
+                chg_zone = [it for it in coords if it["x"] < 298 and (y_stop_chg + 6) < it["y"] < (y_hdr_chg - 3)]
 
-                pending_side: Optional[str] = None
-                pending_parts: List[str] = []
-                for r_items in raw_rows:
-                    row_txt = " ".join(x["text"] for x in sorted(r_items, key=lambda k: k["x"])).strip()
-                    if re.fullmatch(r"[-\s]+", row_txt):
+                # Separate right-hand Change % column (x >= 220) from security name columns (x < 220)
+                pct_anchors: List[Dict[str, Any]] = []
+                name_frags: List[Dict[str, Any]] = []
+                for it in chg_zone:
+                    txt_c = it["text"].strip()
+                    if re.fullmatch(r"[-\s]+", txt_c):
                         continue
-                    side = "Added" if min(x["x"] for x in r_items) < 140.0 else "Deleted / Reduced"
-                    m_end_num = re.match(r"^(.+?)\s+(\d+\.\d{2})$", row_txt)
-                    if m_end_num:
-                        nm_part = m_end_num.group(1).strip()
-                        full_nm = " ".join(pending_parts + [nm_part]) if (pending_parts and pending_side == side) else nm_part
-                        pending_parts, pending_side = [], None
-                        if full_nm != "-":
-                            sc["major_changes"].append(
-                                {"type": side, "security": re.sub(r"\s+", " ", full_nm), "pct": float(m_end_num.group(2))}
+                    m_only_num = re.fullmatch(r"(\d+\.\d{2})", txt_c)
+                    if m_only_num and it["x"] >= 215:
+                        pct_anchors.append({"y": it["y"], "pct": float(m_only_num.group(1)), "inline_name": None, "x": it["x"]})
+                    else:
+                        m_glued = re.match(r"^(.+?)\s+(\d+\.\d{2})$", txt_c)
+                        if m_glued and it["x"] < 215:
+                            pct_anchors.append({
+                                "y": it["y"],
+                                "pct": float(m_glued.group(2)),
+                                "inline_name": m_glued.group(1).strip(),
+                                "x": it["x"],
+                            })
+                        elif it["x"] < 225:
+                            name_frags.append(it)
+
+                pct_anchors.sort(key=lambda d: -d["y"])
+                used_frag_ids = set()
+
+                for idx_a, anc in enumerate(pct_anchors):
+                    ay = anc["y"]
+                    upper_mid = (pct_anchors[idx_a - 1]["y"] + ay) / 2.0 if idx_a > 0 else (y_hdr_chg - 2.0)
+                    lower_mid = (ay + pct_anchors[idx_a + 1]["y"]) / 2.0 if idx_a + 1 < len(pct_anchors) else (y_stop_chg + 4.0)
+
+                    matched_frags = [
+                        f for i_f, f in enumerate(name_frags)
+                        if i_f not in used_frag_ids and lower_mid <= f["y"] <= upper_mid and abs(f["y"] - ay) <= 11.5
+                    ]
+                    for f in matched_frags:
+                        used_frag_ids.add(name_frags.index(f))
+
+                    matched_frags.sort(key=lambda f: (-round(f["y"], 1), f["x"]))
+                    parts = [f["text"].strip() for f in matched_frags]
+                    if anc["inline_name"]:
+                        parts.append(anc["inline_name"])
+
+                    full_nm = re.sub(r"\s+", " ", " ".join(parts)).strip()
+                    if not full_nm or full_nm == "-":
+                        continue
+
+                    min_x = min([f["x"] for f in matched_frags] + ([anc["x"]] if anc["inline_name"] else [999.0]))
+                    side = "Added" if min_x < 140.0 else "Deleted / Reduced"
+                    sc["major_changes"].append({"type": side, "security": full_nm, "pct": anc["pct"]})
                             )
                     else:
                         pending_parts = (pending_parts + [row_txt]) if pending_side == side else [row_txt]
