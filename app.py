@@ -27,13 +27,10 @@ st.set_page_config(
 st.markdown(
     f"""
     <style>
-        /* Force Dark Bronze Text Globally even if Browser is in Dark Mode */
         .stApp, .stApp p, .stApp label, .stApp span, .stApp h1, .stApp h2, .stApp h3, .stApp h4 {{
             color: #2C1E08;
         }}
         .stApp {{ background-color: #FAF6F0 !important; }}
-
-        /* Clean Executive Sidebar */
         section[data-testid="stSidebar"] {{
             background: linear-gradient(180deg, #FDF9F3 0%, #F4E8D1 100%) !important;
             border-right: 2px solid {BRAND_PRIMARY} !important;
@@ -44,16 +41,12 @@ st.markdown(
         section[data-testid="stSidebar"] label,
         section[data-testid="stSidebar"] p,
         section[data-testid="stSidebar"] span {{
-            color: #3D290A !important;
-            font-weight: 600;
+            color: #3D290A !important; font-weight: 600;
         }}
-
-        /* File Uploader Dropzone -> Ivory Card with Gold Dashed Border */
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {{
             background-color: #FFFFFF !important;
             border: 1.5px dashed {BRAND_PRIMARY} !important;
-            border-radius: 10px !important;
-            padding: 12px !important;
+            border-radius: 10px !important; padding: 12px !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span,
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small,
@@ -62,25 +55,19 @@ st.markdown(
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button {{
             background: linear-gradient(135deg, {BRAND_PRIMARY}, {BRAND_DARK}) !important;
-            color: #FFFFFF !important;
-            border: none !important;
-            border-radius: 6px !important;
-            font-weight: 700 !important;
+            color: #FFFFFF !important; border: none !important; border-radius: 6px !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button span {{
             color: #FFFFFF !important;
         }}
-
-        /* Sidebar Text Input & Selectboxes */
         section[data-testid="stSidebar"] input,
         div[data-baseweb="select"] > div {{
-            background-color: #FFFFFF !important;
-            color: #2C1E08 !important;
-            border: 1px solid {BRAND_TAN} !important;
-            border-radius: 7px !important;
+            background-color: #FFFFFF !important; color: #2C1E08 !important;
+            border: 1px solid {BRAND_TAN} !important; border-radius: 7px !important;
         }}
-
-        /* Hero Header */
+        div[data-baseweb="select"] span, div[data-baseweb="select"] div {{
+            color: #2C1E08 !important;
+        }}
         .twc-hero {{
             background: linear-gradient(135deg, {BRAND_PRIMARY} 0%, {BRAND_DARK} 100%);
             padding: 20px 28px; border-radius: 12px; color: #FFFFFF !important;
@@ -89,8 +76,6 @@ st.markdown(
         }}
         .twc-hero h1 {{ margin: 0; font-size: 1.72rem; font-weight: 800; color: #FFFFFF !important; }}
         .twc-hero p {{ margin: 5px 0 0 0; font-size: 0.94rem; color: #FDF9F3 !important; opacity: 0.95; }}
-
-        /* KPI Cards & Pills */
         .kpi-strip {{
             display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
             gap: 12px; margin-bottom: 16px;
@@ -117,8 +102,6 @@ st.markdown(
             background: {BRAND_PRIMARY}; color: #FFFFFF !important; padding: 7px 14px;
             border-radius: 6px; font-weight: 700; font-size: 0.94rem; margin: 12px 0 8px 0;
         }}
-
-        /* Tabs */
         div[data-baseweb="tab-list"] {{
             gap: 6px; background-color: {BRAND_CHAMPAGNE}; padding: 6px; border-radius: 10px;
         }}
@@ -141,9 +124,8 @@ st.markdown(
 )
 
 
-
 def render_metric_pills(df: pd.DataFrame, status_col: str = "Status") -> None:
-    if df.empty or status_col not in df.columns:
+    if df is None or df.empty or status_col not in df.columns:
         return
     total = len(df)
     su = df[status_col].astype(str).str.upper()
@@ -164,8 +146,8 @@ def render_metric_pills(df: pd.DataFrame, status_col: str = "Status") -> None:
 
 
 def style_audit_df(df: pd.DataFrame):
-    if df.empty:
-        return df
+    if df is None or df.empty:
+        return pd.DataFrame({"Info": ["No rows to display for the current selection."]})
 
     def highlight_status(val):
         s = str(val).upper()
@@ -189,7 +171,7 @@ def style_audit_df(df: pd.DataFrame):
 
 
 def append_top_level_total_row(df_sub: pd.DataFrame, code: str, fname: str, sec: str, tol: float) -> pd.DataFrame:
-    if df_sub.empty:
+    if df_sub is None or df_sub.empty or "Excel (%)" not in df_sub.columns:
         return df_sub
     ex_sum = df_sub["Excel (%)"].dropna().sum() if df_sub["Excel (%)"].notna().any() else None
     pd_sum = df_sub["PDF (%)"].dropna().sum() if df_sub["PDF (%)"].notna().any() else None
@@ -259,6 +241,11 @@ def main() -> None:
         pdf_data["scheme_order"] = [k for k in pdf_data["scheme_order"] if k not in excluded_keys]
         pdf_data["schemes"] = {k: v for k, v in pdf_data["schemes"].items() if k not in excluded_keys}
 
+    schemes, order = pdf_data["schemes"], pdf_data["scheme_order"]
+    if not order:
+        st.error("⚠️ Uploaded PDF mein koi 'The Wealth Company' scheme page detect nahi hua. Kripya sahi Factsheet PDF upload karein.")
+        return
+
     excel_payloads = [(ef.name, ef.getvalue()) for ef in (excel_files or [])]
     target_iso = pdf_data["report_dt"].isoformat() if pdf_data["report_dt"] else None
 
@@ -266,11 +253,11 @@ def main() -> None:
         master = parse_master_excels(excel_payloads, target_iso)
         audits: Dict[str, pd.DataFrame] = build_all_audits(pdf_data, master, pct_tol=pct_tol, nav_tol=nav_tol)
 
-    schemes, order = pdf_data["schemes"], pdf_data["scheme_order"]
     all_dfs = [audits["nav_df"], audits["aum_df"], audits["fy_df"], audits["sip_df"], audits["quant_df"], audits["deep_df"]]
-    total_checks = sum(len(d) for d in all_dfs if not d.empty)
-    total_pass = sum(int(d["Status"].astype(str).str.upper().isin(["PASS", "MATCH"]).sum()) for d in all_dfs if not d.empty)
-    total_fail = sum(int(d["Status"].astype(str).str.upper().str.contains("MISMATCH|FAIL|NOT IN PDF").sum()) for d in all_dfs if not d.empty)
+    valid_dfs = [d for d in all_dfs if d is not None and not d.empty and "Status" in d.columns]
+    total_checks = sum(len(d) for d in valid_dfs)
+    total_pass = sum(int(d["Status"].astype(str).str.upper().isin(["PASS", "MATCH"]).sum()) for d in valid_dfs)
+    total_fail = sum(int(d["Status"].astype(str).str.upper().str.contains("MISMATCH|FAIL|NOT IN PDF").sum()) for d in valid_dfs)
 
     st.markdown(
         f"""
@@ -297,7 +284,7 @@ def main() -> None:
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Overall Audit Health</div>
-                <div class="kpi-val" style="color: {'#1B5E20' if total_fail == 0 else '#B71C1C'};">
+                <div class="kpi-val" style="color: {'#1B5E20' if total_fail == 0 else '#B71C1C'} !important;">
                     {total_pass} Pass / {total_fail} Mismatch
                 </div>
                 <div class="kpi-sub">Across {total_checks} Verified Data Points</div>
@@ -321,10 +308,11 @@ def main() -> None:
         nav_df = audits["nav_df"]
         nav_filter = st.selectbox("Filter NAV Status", ["All Rows", "Only Mismatches", "Only Passed"], key="nav_flt")
         disp_nav = nav_df.copy()
-        if nav_filter == "Only Mismatches":
-            disp_nav = disp_nav[disp_nav["Status"].astype(str).str.contains("MISMATCH|NOT IN PDF")]
-        elif nav_filter == "Only Passed":
-            disp_nav = disp_nav[disp_nav["Status"] == "PASS"]
+        if not disp_nav.empty and "Status" in disp_nav.columns:
+            if nav_filter == "Only Mismatches":
+                disp_nav = disp_nav[disp_nav["Status"].astype(str).str.contains("MISMATCH|NOT IN PDF")]
+            elif nav_filter == "Only Passed":
+                disp_nav = disp_nav[disp_nav["Status"] == "PASS"]
         render_metric_pills(disp_nav)
         st.dataframe(style_audit_df(disp_nav), use_container_width=True, hide_index=True)
 
@@ -346,10 +334,12 @@ def main() -> None:
                 st.session_state.sel_scheme_idx = (st.session_state.sel_scheme_idx + 1) % len(order)
         with nc2:
             labels = [f"{schemes[k]['scheme_code']} — {schemes[k]['fund_name']} ({schemes[k]['category']})" for k in order]
-            st.session_state.sel_scheme_idx = st.selectbox(
+            chosen = st.selectbox(
                 "Select Scheme", range(len(order)), index=st.session_state.sel_scheme_idx,
                 format_func=lambda i: labels[i], label_visibility="collapsed",
             )
+            if chosen is not None:
+                st.session_state.sel_scheme_idx = chosen
 
         ck_sel = order[st.session_state.sel_scheme_idx]
         sc_sel = schemes[ck_sel]
@@ -362,7 +352,7 @@ def main() -> None:
             <div class="scheme-banner">
                 <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                     <div><b style="color:{BRAND_DARK}; font-size:1.1rem;">{sc_sel['scheme_code']} | {sc_sel['fund_name']}</b>
-                    &nbsp;<span style="background:{BRAND_PRIMARY}; color:#fff; padding:2px 9px; border-radius:12px; font-size:0.78rem;">{sc_sel['category']}</span></div>
+                    &nbsp;<span style="background:{BRAND_PRIMARY}; color:#fff !important; padding:2px 9px; border-radius:12px; font-size:0.78rem;">{sc_sel['category']}</span></div>
                     <div style="font-weight:700; color:{BRAND_DARK};">Printed Pages: {pg_str} | Allotment: {sc_sel['allotment_date']} ({sc_sel['age_months'] or 0:.1f}M)</div>
                 </div>
                 <div style="margin-top:8px; font-size:0.88rem; color:#2C1E08;">
@@ -381,7 +371,11 @@ def main() -> None:
         )
 
         deep_all = audits["deep_df"]
-        sc_deep = deep_all[deep_all["Scheme Code"] == sc_sel["scheme_code"]].copy() if not deep_all.empty else pd.DataFrame()
+        sc_deep = (
+            deep_all[deep_all["Scheme Code"] == sc_sel["scheme_code"]].copy()
+            if (not deep_all.empty and "Scheme Code" in deep_all.columns)
+            else pd.DataFrame()
+        )
 
         sub_tabs = st.tabs([
             "1️⃣ Asset Allocation & Cash",
@@ -394,7 +388,7 @@ def main() -> None:
         ])
 
         with sub_tabs[0]:
-            ac_sub = sc_deep[sc_deep["Section"] == "Asset Class"].copy() if not sc_deep.empty else pd.DataFrame()
+            ac_sub = sc_deep[sc_deep["Section"] == "Asset Class"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
             ac_tot = append_top_level_total_row(ac_sub, sc_sel["scheme_code"], sc_sel["fund_name"], "Asset Class", pct_tol)
             render_metric_pills(ac_tot)
             st.dataframe(style_audit_df(ac_tot), use_container_width=True, hide_index=True)
@@ -416,8 +410,8 @@ def main() -> None:
                 st.dataframe(pd.DataFrame(mp), use_container_width=True, hide_index=True)
 
         with sub_tabs[1]:
-            cr_sub = sc_deep[sc_deep["Section"] == "Credit Rating"].copy() if not sc_deep.empty else pd.DataFrame()
-            mc_sub = sc_deep[sc_deep["Section"] == "Market Capitalization"].copy() if not sc_deep.empty else pd.DataFrame()
+            cr_sub = sc_deep[sc_deep["Section"] == "Credit Rating"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
+            mc_sub = sc_deep[sc_deep["Section"] == "Market Capitalization"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
             if not cr_sub.empty:
                 cr_tot = append_top_level_total_row(cr_sub, sc_sel["scheme_code"], sc_sel["fund_name"], "Credit Rating", pct_tol)
                 render_metric_pills(cr_tot)
@@ -433,7 +427,7 @@ def main() -> None:
                 st.info("ℹ️ Market Cap / Credit Rating chart is scheme category mein applicable nahi hai.")
 
         with sub_tabs[2]:
-            sec_sub = sc_deep[sc_deep["Section"] == "Sector Allocation"].copy() if not sc_deep.empty else pd.DataFrame()
+            sec_sub = sc_deep[sc_deep["Section"] == "Sector Allocation"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
             if not sec_sub.empty:
                 eq_p = sc_sel["asset_class"].get("Equity Shares", sc_sel["asset_class"].get("Equity (Hedged)", 100.0))
                 es_sum, ps_sum = sec_sub["Excel (%)"].dropna().sum(), sec_sub["PDF (%)"].dropna().sum()
@@ -449,7 +443,7 @@ def main() -> None:
             else:
                 st.info("ℹ️ Sector Allocation bar chart is scheme mein applicable nahi hai.")
 
-        t10_sub = sc_deep[sc_deep["Section"] == "Top 10 Holdings"].copy() if not sc_deep.empty else pd.DataFrame()
+        t10_sub = sc_deep[sc_deep["Section"] == "Top 10 Holdings"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
         if not t10_sub.empty:
             t10_sub["Bucket"] = t10_sub["Item / Security"].apply(lambda x: classify_holding_bucket(x, sc_sel["category"]))
         raw_p = master["portfolios_curr"].get(ck_sel, pd.DataFrame())
@@ -483,9 +477,11 @@ def main() -> None:
                 d_t10 = t10_sub.drop(columns=["Bucket"])
                 render_metric_pills(d_t10)
                 st.dataframe(style_audit_df(d_t10), use_container_width=True, hide_index=True)
+            else:
+                st.info("No Top 10 Holdings found.")
 
         with sub_tabs[6]:
-            chg_sub = sc_deep[sc_deep["Section"].astype(str).str.startswith("Major Changes")].copy() if not sc_deep.empty else pd.DataFrame()
+            chg_sub = sc_deep[sc_deep["Section"].astype(str).str.startswith("Major Changes")].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
             if not chg_sub.empty:
                 render_metric_pills(chg_sub)
                 st.dataframe(style_audit_df(chg_sub), use_container_width=True, hide_index=True)
@@ -519,14 +515,15 @@ def main() -> None:
         q_df = audits["quant_df"]
         q_flt = st.selectbox("Filter Metrics", ["All Rows", "Only Mismatches", "Only TER", "Only Quants / Duration / Turnover", "Only Riskometer & PRC"])
         dq = q_df.copy()
-        if q_flt == "Only Mismatches":
-            dq = dq[dq["Status"].astype(str).str.contains("MISMATCH|NOT IN PDF")]
-        elif q_flt == "Only TER":
-            dq = dq[dq["Metric"].astype(str).str.contains("TER")]
-        elif q_flt == "Only Quants / Duration / Turnover":
-            dq = dq[dq["Metric"].astype(str).str.contains("Duration|Maturity|Yield|Turnover|Information|Tracking")]
-        elif q_flt == "Only Riskometer & PRC":
-            dq = dq[dq["Metric"].astype(str).str.contains("Riskometer|PRC|Credit Quality")]
+        if not dq.empty and "Status" in dq.columns and "Metric" in dq.columns:
+            if q_flt == "Only Mismatches":
+                dq = dq[dq["Status"].astype(str).str.contains("MISMATCH|NOT IN PDF")]
+            elif q_flt == "Only TER":
+                dq = dq[dq["Metric"].astype(str).str.contains("TER")]
+            elif q_flt == "Only Quants / Duration / Turnover":
+                dq = dq[dq["Metric"].astype(str).str.contains("Duration|Maturity|Yield|Turnover|Information|Tracking")]
+            elif q_flt == "Only Riskometer & PRC":
+                dq = dq[dq["Metric"].astype(str).str.contains("Riskometer|PRC|Credit Quality")]
         render_metric_pills(dq)
         st.dataframe(style_audit_df(dq), use_container_width=True, hide_index=True)
 
