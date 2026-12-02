@@ -1,5 +1,5 @@
 import re
-from typing import Dict
+from typing import Dict, List, Tuple
 
 import pandas as pd
 import streamlit as st
@@ -46,7 +46,7 @@ st.markdown(
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {{
             background-color: #FFFFFF !important;
             border: 1.5px dashed {BRAND_PRIMARY} !important;
-            border-radius: 10px !important; padding: 12px !important;
+            border-radius: 9px !important; padding: 8px 10px !important;
         }}
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span,
         section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small,
@@ -67,6 +67,11 @@ st.markdown(
         }}
         div[data-baseweb="select"] span, div[data-baseweb="select"] div {{
             color: #2C1E08 !important;
+        }}
+        .upload-tracker {{
+            background: #FFFFFF; border: 1px solid {BRAND_PRIMARY};
+            border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;
+            font-size: 0.82rem; color: #2C1E08;
         }}
         .twc-hero {{
             background: linear-gradient(135deg, {BRAND_PRIMARY} 0%, {BRAND_DARK} 100%);
@@ -213,12 +218,83 @@ def main() -> None:
 
     with st.sidebar:
         st.markdown("### 📂 Monthly Audit Inputs")
-        pdf_file = st.file_uploader("1️⃣ Upload Published Factsheet PDF", type=["pdf"])
-        excel_files = st.file_uploader(
-            "2️⃣ Upload All Master Excel Workbooks (.xlsx)",
+        status_placeholder = st.empty()
+
+        pdf_file = st.file_uploader(
+            "1️⃣ Published Factsheet PDF",
+            type=["pdf"],
+            key="up_pdf",
+        )
+
+        st.markdown("---")
+        st.markdown("### 📊 Separate Master Excel Uploaders")
+
+        xl_nav_aum_ter = st.file_uploader(
+            "2️⃣ NAV, AUM, AAUM & TER Master",
+            type=["xlsx", "xls"],
+            key="up_nav_aum_ter",
+            help="e.g. NAV_AUM_AAUM_TER.xlsx (nav, aum, aaum, expense ratio, riskometers, portfolios)",
+        )
+        xl_top10_chg = st.file_uploader(
+            "3️⃣ Top 10 Holdings & Portfolio Changes",
+            type=["xlsx", "xls"],
+            key="up_top10_chg",
+            help="e.g. The Wealth (top 10 & changes in portfolios)-OCT26.xlsx",
+        )
+        xl_sectors_ac = st.file_uploader(
+            "4️⃣ Top 10 Sectors & Asset Class",
+            type=["xlsx", "xls"],
+            key="up_sectors_ac",
+            help="e.g. The Wealth (top 10 sectors & asset class).xlsx",
+        )
+        xl_mcap = st.file_uploader(
+            "5️⃣ Market Capitalization (mCAP) Data",
+            type=["xlsx", "xls"],
+            key="up_mcap",
+            help="e.g. The Wealth (mCAP DATA)-OCT26.xlsx",
+        )
+        xl_quants = st.file_uploader(
+            "6️⃣ Quants Master (Duration, YTM, Turnover)",
+            type=["xlsx", "xls"],
+            key="up_quants",
+            help="e.g. Quants Master.xlsx",
+        )
+        xl_fy_charts = st.file_uploader(
+            "7️⃣ Financial Year (FY) Charts",
+            type=["xlsx", "xls"],
+            key="up_fy",
+            help="e.g. TWC FY Charts.xlsx",
+        )
+        xl_sip = st.file_uploader(
+            "8️⃣ SIP Performance (XIRR) Format",
+            type=["xlsx", "xls"],
+            key="up_sip",
+            help="e.g. Wealth Company SIP Factsheet Format Oct 2026.xlsx",
+        )
+        xl_extra = st.file_uploader(
+            "➕ Extra / Addendum Excel (Optional)",
             type=["xlsx", "xls"],
             accept_multiple_files=True,
+            key="up_extra",
+            help="Upload any additional performance or static master sheets if needed.",
         )
+
+        single_slots = [
+            ("NAV/AUM/TER", xl_nav_aum_ter),
+            ("Top 10 & Changes", xl_top10_chg),
+            ("Sectors & Asset Class", xl_sectors_ac),
+            ("mCAP Data", xl_mcap),
+            ("Quants Master", xl_quants),
+            ("FY Charts", xl_fy_charts),
+            ("SIP Format", xl_sip),
+        ]
+        uploaded_cnt = sum(1 for _, f in single_slots if f is not None)
+        pdf_badge = "✅ PDF Ready" if pdf_file else "⏳ PDF Pending"
+        status_placeholder.markdown(
+            f'<div class="upload-tracker"><b>Status:</b> {pdf_badge} &nbsp;|&nbsp; <b>Excel:</b> {uploaded_cnt}/7 Core Files</div>',
+            unsafe_allow_html=True,
+        )
+
         st.markdown("---")
         st.markdown("### ⚙️ Tolerance Thresholds")
         pct_tol = st.slider("Percentage / Cr / Ratio Tolerance (±%)", 0.00, 0.10, 0.02, 0.01, format="%.2f%%")
@@ -226,10 +302,18 @@ def main() -> None:
         st.markdown("---")
         excluded_input = st.text_input("🚫 Exclude Obsolete Schemes (comma-separated)", value="")
 
+    # Collect all uploaded Excel files from individual slots
+    excel_payloads: List[Tuple[str, bytes]] = []
+    for _, f_obj in single_slots:
+        if f_obj is not None:
+            excel_payloads.append((f_obj.name, f_obj.getvalue()))
+    for ef in (xl_extra or []):
+        excel_payloads.append((ef.name, ef.getvalue()))
+
     if not pdf_file:
         st.info(
-            "👈 **Getting Started:** Left sidebar mein apna **Factsheet PDF** aur saari **Master Excel Workbooks** upload karein. "
-            "Engine khud reporting month, saari active schemes (naye funds samet), aur har Excel sheet ko bina kisi hardcoded file-name ke auto-detect kar lega."
+            "👈 **Getting Started:** Left sidebar mein **1️⃣ Published Factsheet PDF** aur niche ke **7 dedicated Master Excel uploaders (2️⃣–8️⃣)** mein apni monthly files upload karein. "
+            "Har mahine file ka naam kuch bhi ho (`OCT26`, `NOV26`, etc.), engine khud unke andar ki sheets aur saari active schemes ko auto-detect kar lega."
         )
         return
 
@@ -246,7 +330,6 @@ def main() -> None:
         st.error("⚠️ Uploaded PDF mein koi 'The Wealth Company' scheme page detect nahi hua. Kripya sahi Factsheet PDF upload karein.")
         return
 
-    excel_payloads = [(ef.name, ef.getvalue()) for ef in (excel_files or [])]
     target_iso = pdf_data["report_dt"].isoformat() if pdf_data["report_dt"] else None
 
     with st.spinner("📊 Auto-Classifying Master Excel Sheets & Running 100% Reconciliation..."):
@@ -275,7 +358,7 @@ def main() -> None:
             <div class="kpi-card">
                 <div class="kpi-label">Excel Workbooks Mapped</div>
                 <div class="kpi-val">{len(excel_payloads)} Files / {len(master['detected_sources'])} Sheets</div>
-                <div class="kpi-sub">Zero-Hardcoded Sheet Classifier</div>
+                <div class="kpi-sub">7 Dedicated Upload Slots</div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Active Tolerance</div>
