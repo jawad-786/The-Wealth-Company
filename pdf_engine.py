@@ -139,6 +139,174 @@ def extract_plumber_coords(pl_page: Any) -> List[Dict[str, Any]]:
     return merged
 
 
+def parse_sip_block(coords: List[Dict[str, Any]], pl_clean: str, raw_text: str) -> Dict[str, Any]:
+    """Extracts the exact 4-column Page-2 SIP table (Since Inception, 5 Years, 3 Years, 1 Year) + labels & footnotes."""
+    p2_src = pl_clean + "\n" + raw_text
+    if "Additional Disclosure by AMC" not in p2_src and "Total Amount Invested" not in p2_src:
+        return {}
+
+    sip: Dict[str, Any] = {
+        "present": True,
+        "mv_label": "Market Value (₹)",
+        "bm_label": "First Tier Benchmark (%)#",
+        "add_bm_label": "Additional Benchmark (%)##",
+        "inception_date": "",
+        "bm_footnote": "",
+        "add_bm_footnote": "",
+        "data_as_on": "",
+        "rows": {},
+    }
+
+    flat_p2 = re.sub(r"\s+", " ", p2_src)
+    m_inc = re.search(r"Inception Date\s*:\s*([A-Za-z]+\s+\d{1,2},\s*\d{4}|\d{1,2}\s+[A-Za-z]+,?\s*\d{4})", flat_p2, re.IGNORECASE)
+    if m_inc:
+        sip["inception_date"] = m_inc.group(1).strip()
+    m_dao = re.search(r"Data as on\s+([A-Za-z]+\s+\d{1,2},\s*\d{4}|\d{1,2}\s+[A-Za-z]+,?\s*\d{4})", flat_p2, re.IGNORECASE)
+    if m_dao:
+        sip["data_as_on"] = m_dao.group(1).strip()
+    m_fn_bm = re.search(r"(?<!#)#\s*Benchmark\s*:\s*([^,#]+?)(?=,\s*##|\s+##|$)", flat_p2, re.IGNORECASE)
+    if m_fn_bm:
+        sip["bm_footnote"] = m_fn_bm.group(1).strip()
+    m_fn_abm = re.search(r"##\s*Additional Benchmark\s*:\s*(.+?)(?=\s+The Fund offers|\s+Data as on|\.\s|$)", flat_p2, re.IGNORECASE)
+    if m_fn_abm:
+        sip["add_bm_footnote"] = m_fn_abm.group(1).strip()
+
+    # 1) Coordinate X-Column + Y-Row Extraction (handles superscript # / ## and all 4 period columns)
+    hdr_top = next(
+        (it["top"] for it in coords if "Since Inception" in it["text"] or (it["text"].strip() == "Particulars" and it["top"] > 300)),
+        None,
+    )
+    if hdr_top is not None:
+        stop_top = next(
+            (
+                it["top"]
+                for it in coords
+                if it["top"] > hdr_top + 30
+                and ("Past performance may" in it["text"] or "The Fund offers" in it["text"] or "Inception Date:" in it["text"])
+            ),
+            9999.0,
+        )
+        hdr_band = [it for it in coords if abs(it["top"] - hdr_top) <= 6.0]
+        x_si = next(((it["x"] + it["x1"]) / 2.0 for it in hdr_band if "Since" in it["text"] or "Inception" in it["text"]), 318.0)
+        x_5y = next(((it["x"] + it["x1"]) / 2.0 for it in hdr_band if "5 Year" in it["text"] or it["text"].startswith("5 ")), 398.0)
+        x_3y = next(((it["x"] + it["x1"]) / 2.0 for it in hdr_band if "3 Year" in it["text"] or it["text"].startswith("3 ")), 468.0)
+        x_1y = next(((it["x"] + it["x1"]) / 2.0 for it in hdr_band if "1 Year" in it["text"] or it["text"].startswith("1 ")), 535.0)
+        col_centers = [("SI", x_si), ("5Y", x_5y), ("3Y", x_3y), ("1Y", x_1y)]
+        val_x_cutoff = x_si - 38.0
+
+        body_items = [
+            it for it in coords
+            if (hdr_top + 5.0) < it["top"] < (stop_top - 2.0)
+            and not re.fullmatch(r"#+", it["text"].strip())
+        ]
+        s_rows: List[List[Dict[str, Any]]] = []
+        for bi in sorted(body_items, key=lambda d: (d["top"], d["x"])):
+            if s_rows and abs(s_rows[-1][0]["top"] - bi["top"]) <= 4.5:
+                s_rows[-1].append(bi)
+            else:
+                s_rows.append([bi])
+
+        curr_plan = None
+        bm_idx = 0
+        for r_its in s_rows:
+            r_sorted = sorted(r_its, key=lambda k: k["x"])
+            full_r = " ".join(x["text"] for x in r_sorted).strip()
+            low_r = full_r.lower()
+            if re.search(r"regular\s*-\s*plan", low_r):
+                curr_plan = "Reg"
+                continue
+            if re.search(r"direct\s*-\s*plan", low_r):
+                curr_plan = "Dir"
+                continue
+
+            lbl_parts = [x["text"] for x in r_sorted if x["x"] < val_x_cutoff]
+            val_parts = [x for x in r_sorted if x["x"] >= val_x_cutoff]
+            if not lbl_parts or not val_parts:
+                continue
+
+            lbl_str = re.sub(r"\s+", " ", " ".join(lbl_parts)).strip()
+            lbl_str = re.sub(r"\s*#+\s*$", "", lbl_str).strip()
+            row_vals = {"SI": "NA", "5Y": "NA", "3Y": "NA", "1Y": "NA"}
+            for vp in val_parts:
+                vx = (vp["x"] + vp.get("x1", vp["x"])) / 2.0
+                best_k = min(col_centers, key=lambda kv: abs(vx - kv[1]))[0]
+                tok = vp["text"].strip()
+                row_vals[best_k] = tok if row_vals[best_k] == "NA" else (row_vals[best_k] + tok).strip()
+
+            ll = lbl_str.lower()
+            if "total amount invested" in ll:
+                sip["rows"]["Invested"] = row_vals
+            elif "market value" in ll:
+                sip["mv_label"] = re.sub(r"\(\s*[`₹]?\s*\)", "(₹)", lbl_str)
+                sip["rows"]["Dir_MV" if curr_plan == "Dir" else "Reg_MV"] = row_vals
+            elif "returns" in ll and "annualised" in ll:
+                sip["rows"]["Dir_Ret" if curr_plan == "Dir" else "Reg_Ret"] = row_vals
+            elif curr_plan is None and any(k in ll for k in ["%", "index", "tri", "nifty", "bse", "crisil"]):
+                if bm_idx == 0:
+                    sip["bm_label"] = f"{lbl_str}#"
+                    sip["rows"]["BM"] = row_vals
+                    bm_idx += 1
+                elif bm_idx == 1:
+                    sip["add_bm_label"] = f"{lbl_str}##"
+                    sip["rows"]["AddBM"] = row_vals
+                    bm_idx += 1
+
+    # 2) Line-based 4-value regex fallback
+    val_tok = r"(-?\d[\d,]*(?:\.\d+)?|NA|N\.A\.?|-)"
+    four_end = re.compile(rf"^(.*?)\s+{val_tok}\s+{val_tok}\s+{val_tok}\s+{val_tok}\s*$")
+    if len(sip["rows"]) < 7:
+        for src in (pl_clean, raw_text):
+            m_st = re.search(r"(?:Additional Disclosure by AMC|Particulars\s+Since Inception|Total Amount Invested)", src, re.IGNORECASE)
+            if not m_st:
+                continue
+            curr_plan = None
+            bm_idx = 0
+            for ln in [x.strip() for x in src[m_st.start():].split("\n") if x.strip()]:
+                lln = ln.lower()
+                if re.search(r"^regular\s*-\s*plan", lln):
+                    curr_plan = "Reg"
+                    continue
+                if re.search(r"^direct\s*-\s*plan", lln):
+                    curr_plan = "Dir"
+                    continue
+                if lln.startswith("past performance") or lln.startswith("the fund offers"):
+                    break
+                m4 = four_end.match(ln)
+                if not m4:
+                    continue
+                lraw = re.sub(r"\s*#+\s*$", "", m4.group(1)).strip()
+                rv = {"SI": m4.group(2), "5Y": m4.group(3), "3Y": m4.group(4), "1Y": m4.group(5)}
+                ll = lraw.lower()
+                if "total amount invested" in ll and "Invested" not in sip["rows"]:
+                    sip["rows"]["Invested"] = rv
+                elif "market value" in ll:
+                    sip["mv_label"] = re.sub(r"\(\s*[`₹]?\s*\)", "(₹)", lraw)
+                    sip["rows"].setdefault("Dir_MV" if curr_plan == "Dir" else "Reg_MV", rv)
+                elif "returns" in ll and "annualised" in ll:
+                    sip["rows"].setdefault("Dir_Ret" if curr_plan == "Dir" else "Reg_Ret", rv)
+                elif curr_plan is None:
+                    if bm_idx == 0:
+                        if sip["bm_label"].startswith("First Tier"):
+                            sip["bm_label"] = f"{lraw}#"
+                        sip["rows"].setdefault("BM", rv)
+                        bm_idx += 1
+                    elif bm_idx == 1:
+                        if sip["add_bm_label"].startswith("Additional"):
+                            sip["add_bm_label"] = f"{lraw}##"
+                        sip["rows"].setdefault("AddBM", rv)
+                        bm_idx += 1
+
+    if sip["bm_footnote"] and sip["bm_label"].startswith("First Tier"):
+        sip["bm_label"] = f"{sip['bm_footnote']} (%)#"
+    if sip["add_bm_footnote"] and sip["add_bm_label"].startswith("Additional"):
+        sip["add_bm_label"] = f"{sip['add_bm_footnote']} (%)##"
+
+    for rk, rdict in sip["rows"].items():
+        for pk in ("SI", "5Y", "3Y", "1Y"):
+            sip[f"{rk}_{pk}"] = safe_float(rdict.get(pk))
+    return sip
+
+
 @st.cache_data(show_spinner=False)
 def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
     reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
@@ -323,279 +491,3 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                     sc["min_lumpsum"] = re.sub(r"\s+", " ", m_lump_min.group(1)).strip()
 
                 m_exit = re.search(r"Exit load\s*\n(.+?)(?=\nLoad Structure|\nRegular|\nTotal Expense)", left_col_txt + "\n" + raw_text, re.DOTALL)
-                if m_exit:
-                    sc["exit_load"] = re.sub(r"\s+", " ", m_exit.group(1)).strip()
-
-                for src in (raw_text, pl_clean):
-                    m_perf_hdr = re.search(r"(Compounded|Simple)\s+Annualised Returns\*", src)
-                    if m_perf_hdr:
-                        sc["returns_heading"] = f"{m_perf_hdr.group(1)} Annualised Returns"
-                        for period_lbl in ["1 Year", "3 Year", "5 Year", "Since Inception"]:
-                            m_pr = re.search(rf"{period_lbl}\s+(-?\d+\.\d{{2}}|NA|-)\s+(-?\d+\.\d{{2}}|NA|-)?\s*(-?\d+\.\d{{2}}|NA|-)", src)
-                            if m_pr:
-                                g1, g2, g3 = m_pr.group(1), m_pr.group(2), m_pr.group(3)
-                                sc["returns_table"][period_lbl] = {"Regular": g1, "Direct": "-" if not g2 else g2, "Benchmark": g3}
-                        break
-
-                fy_items = [it for it in coords if 175 <= it["x"] <= 435 and 430 <= it["y"] <= 575]
-                if any("FY 25-26" in it["text"] or "FY 26-27" in it["text"] for it in fy_items):
-                    x_fy_labels = [it["x"] for it in fy_items if "FY 25-26" in it["text"]]
-                    axis_cutoff = (min(x_fy_labels) - 38.0) if x_fy_labels else 208.0
-                    bar_pcts: List[Tuple[float, float]] = []
-                    for it in fy_items:
-                        if it["x"] >= axis_cutoff:
-                            for tok in re.findall(r"-?\d+\.\d{2}%", it["text"]):
-                                bar_pcts.append((it["x"], float(tok.replace("%", ""))))
-                    bar_pcts.sort(key=lambda pair: pair[0])
-                    vals_only = [v for _, v in bar_pcts]
-                    if ckey == "goldetf" and len(vals_only) == 4:
-                        sc["fy_chart"] = {"FY 25-26": {"Regular": vals_only[0], "Direct": None, "Benchmark": vals_only[1]}, "FY 26-27": {"Regular": vals_only[2], "Direct": None, "Benchmark": vals_only[3]}}
-                    elif len(vals_only) == 6:
-                        sc["fy_chart"] = {"FY 25-26": {"Regular": vals_only[0], "Direct": vals_only[1], "Benchmark": vals_only[2]}, "FY 26-27": {"Regular": vals_only[3], "Direct": vals_only[4], "Benchmark": vals_only[5]}}
-
-                y_t10_hdr = next((it["top"] for it in coords if 175 <= it["x"] <= 435 and "Top 10 Holdings" in it["text"]), None)
-                y_sec_hdr = next((it["top"] for it in coords if 175 <= it["x"] <= 435 and "Allocation of Net Asset" in it["text"]), None)
-                if y_t10_hdr is not None:
-                    t10_low = (y_sec_hdr - 4.0) if y_sec_hdr else (y_t10_hdr + 145.0)
-                    t10_zone = [it for it in coords if 180 <= it["x"] <= 435 and (y_t10_hdr + 4) < it["top"] < t10_low]
-                    t_rows: List[List[Dict[str, Any]]] = []
-                    for tz in sorted(t10_zone, key=lambda d: (d["top"], d["x"])):
-                        if t_rows and abs(t_rows[-1][0]["top"] - tz["top"]) <= 3.5:
-                            t_rows[-1].append(tz)
-                        else:
-                            t_rows.append([tz])
-                    for tr in t_rows:
-                        r_s = " ".join(x["text"] for x in sorted(tr, key=lambda k: k["x"])).strip()
-                        mh = re.match(r"^(.+?)\s+(-?\d+\.\d{2})$", r_s)
-                        if mh and mh.group(1).strip() not in {"-", "- -", "Top 10 Holdings % to NAV"}:
-                            sc["top_10_holdings"].append({"security": mh.group(1).strip(), "pct": float(mh.group(2))})
-
-                if y_sec_hdr is not None:
-                    y_perf_hdr = next(
-                        (it["top"] for it in coords if 175 <= it["x"] <= 435 and it["top"] > y_sec_hdr and any(k in it["text"] for k in ["Fund Performance", "Annualised Returns", "Compound", "Simple"])),
-                        float(pl_page.height) - 25.0,
-                    )
-                    sec_zone = [it for it in coords if 180 <= it["x"] <= 435 and (y_sec_hdr + 4) < it["top"] < (y_perf_hdr - 4)]
-                    s_rows: List[List[Dict[str, Any]]] = []
-                    for sz in sorted(sec_zone, key=lambda d: (d["top"], d["x"])):
-                        if s_rows and abs(s_rows[-1][0]["top"] - sz["top"]) <= 4.0:
-                            s_rows[-1].append(sz)
-                        else:
-                            s_rows.append([sz])
-
-                    is_sector_chart = any("by Sectors" in it["text"] for it in coords if 175 <= it["x"] <= 435)
-                    parsed_bars: List[Tuple[str, float]] = []
-                    pending_lbl = ""
-                    for sr in s_rows:
-                        r_s = " ".join(x["text"] for x in sorted(sr, key=lambda k: k["x"])).strip()
-                        r_s = re.sub(r"(\d+\.\d{2})\s*(Other Sectors)", r"\2 \1", r_s)
-                        m_b = re.match(r"^(.+?)\s+(\d+\.\d{2})$", r_s)
-                        if m_b:
-                            lbl_b = (f"{pending_lbl} {m_b.group(1)}" if pending_lbl else m_b.group(1)).strip()
-                            pending_lbl = ""
-                            parsed_bars.append((lbl_b, float(m_b.group(2))))
-                        elif not re.fullmatch(r"[\d.\s%]+", r_s):
-                            pending_lbl = f"{pending_lbl} {r_s}".strip()
-
-                    for b_nm, b_vl in parsed_bars:
-                        if is_sector_chart:
-                            sc["sectors"].append({"sector": b_nm, "pct": b_vl})
-                        else:
-                            sc["asset_class"][b_nm] = b_vl
-
-                right_items = [it for it in coords if it["x"] > 430 and 130 <= it["y"] <= 510]
-                y_mcap = next((it["y"] for it in right_items if "Market Capitalization" in it["text"]), None)
-                y_cred = next((it["y"] for it in right_items if "Credit Rating" in it["text"]), None)
-                y_acls = next((it["y"] for it in right_items if "Asset Class" in it["text"]), None)
-
-                if y_mcap is not None:
-                    y_low_b = (y_acls + 5.0) if y_acls else 290.0
-                    mcap_nums = []
-                    for it in right_items:
-                        if y_low_b < it["y"] < y_mcap:
-                            for idx_n, nv in enumerate(split_concatenated_decimals(it["text"])):
-                                mcap_nums.append({"x": it["x"] + idx_n * 18.0, "y": it["y"], "val": nv})
-                    if len(mcap_nums) == 4:
-                        cx, cy = 508.0, (max(i["y"] for i in mcap_nums) + min(i["y"] for i in mcap_nums)) / 2.0
-                        for item in mcap_nums:
-                            item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
-                        ms = sorted(mcap_nums, key=lambda d: d["angle"])
-                        sc["market_cap"] = {"Large Cap": ms[0]["val"], "Mid Cap": ms[1]["val"], "Small Cap": ms[2]["val"], "Cash, Cash Equivalents And Others": ms[3]["val"]}
-
-                if y_cred is not None:
-                    cred_nums = []
-                    for it in right_items:
-                        if 325.0 < it["y"] < y_cred:
-                            for idx_n, nv in enumerate(split_concatenated_decimals(it["text"])):
-                                cred_nums.append({"x": it["x"] + idx_n * 15.0, "y": it["y"], "val": nv})
-                    if len(cred_nums) == 5:
-                        cx, cy = 508.0, 368.0
-                        for item in cred_nums:
-                            item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
-                        cs = sorted(cred_nums, key=lambda d: d["angle"])
-                        sc["credit_rating"] = {"A1+": cs[0]["val"], "SOVEREIGN": cs[1]["val"], "AAA & Equivalent": cs[2]["val"], "Alternative Investment Fund Units": cs[3]["val"], "Cash & Cash Equivalent": cs[4]["val"]}
-
-                if y_acls is not None and not sc["asset_class"]:
-                    ac_zone = [it for it in right_items if (y_acls - 135.0) <= it["y"] < y_acls]
-                    ac_nums = []
-                    for it in ac_zone:
-                        for idx_n, nv in enumerate(split_concatenated_decimals(it["text"])):
-                            ac_nums.append({"x": it["x"] + idx_n * 12.0, "y": it["y"], "val": nv})
-                    if ac_nums:
-                        cx, cy = 508.0, (max(i["y"] for i in ac_nums) + min(i["y"] for i in ac_nums)) / 2.0
-                        for item in ac_nums:
-                            item["angle"] = (np.degrees(np.arctan2(item["x"] - cx, item["y"] - cy)) + 360.0) % 360.0
-                        asort = sorted(ac_nums, key=lambda d: d["angle"])
-                        if len(asort) == 2:
-                            k0 = "Gold" if ckey == "goldetf" else ("Commodities Gold" if ckey == "goldetffof" else "Equity Shares")
-                            sc["asset_class"] = {k0: asort[0]["val"], "Cash & Cash Equivalent": asort[1]["val"]}
-                        elif len(asort) == 3:
-                            if ckey == "arbitrage":
-                                sc["asset_class"] = {"Equity (Hedged)": asort[0]["val"], "Mutual Fund Units": asort[1]["val"], "Cash & Cash Equivalent": asort[2]["val"]}
-                            else:
-                                sc["asset_class"] = {"Equity Shares": asort[0]["val"], "Non Convertible Debentures": asort[1]["val"], "Cash & Cash Equivalent": asort[2]["val"]}
-                        elif len(asort) == 8 and ckey == "multiasset":
-                            vd = [d["val"] for d in asort]
-                            sc["asset_class"] = {"Equity Shares": vd[0], "Non Convertible Debentures": vd[1], "Gold": vd[2], "Cash & Cash Equivalent": vd[3], "Silver": vd[4], "Real Estate Investment Trusts": vd[5], "Mutual Fund Units": vd[6], "Commercial Papers": vd[7]}
-
-                q_src = left_col_txt + "\n" + raw_text + "\n" + pl_clean
-                for q_lbl, q_pat in [
-                    ("Modified Duration (Years)", r"Modified Duration \(Years\)\s+(-?\d+\.\d+)"),
-                    ("Macaulay Duration (Years)", r"Macaulay Duration \(Years\)\s+(-?\d+\.\d+)"),
-                    ("Average Maturity (Years)", r"Average Maturity \(Years\)\s+(-?\d+\.\d+)"),
-                    ("Yield to Maturity (%)", r"Yield to Maturity \(%\)\s*/\s*Annualised\s*Portfolio Yield \(%\)\s+(-?\d+\.\d+)%?"),
-                    ("Equity Turnover", r"Equity Turnover\s+(-|\d+\.\d+)"),
-                    ("Gross Exposure Turnover", r"Gross Exposure Turnover\s+(-|\d+\.\d+)"),
-                    ("Tracking Error (%)", r"Tracking Error \(%\)\s+(-?\d+\.\d+)"),
-                    ("Tracking Difference (%)", r"Tracking Difference \(%\)\s+(-?\d+\.\d+)"),
-                ]:
-                    mq = re.search(q_pat, q_src, re.DOTALL)
-                    if mq:
-                        sc["quants"][q_lbl] = mq.group(1).strip()
-
-                m_ir = re.search(r"Information Ratio \(1 Year\)\s*\nRegular\s+(-?\d+\.\d+|-)\s*\nDirect\s+(-?\d+\.\d+|-)", q_src)
-                if m_ir:
-                    sc["quants"]["Information Ratio - Regular"], sc["quants"]["Information Ratio - Direct"] = m_ir.group(1).strip(), m_ir.group(2).strip()
-
-                m_bse = re.search(r"BSE script code\s+(\S+)", q_src)
-                if m_bse:
-                    sc["bse_code"] = m_bse.group(1).strip()
-                m_nse = re.search(r"NSE Symbol\s+(\S+)", q_src)
-                if m_nse:
-                    sc["nse_symbol"] = m_nse.group(1).strip()
-
-            if is_page2:
-                y_hdr_chg = next((it["y"] for it in coords if "Securities Added" in it["text"] or "Deleted / Reduced" in it["text"]), 712.0)
-                y_stop_chg = next(
-                    (it["y"] for it in coords if any(s in it["text"] for s in ["Description/Inference", "Additional Disclosure", "PRC Matrix", "Listing approval", "Sr. No."]) and it["y"] < y_hdr_chg - 20),
-                    450.0,
-                )
-                chg_zone = [it for it in coords if it["x"] < 298 and (y_stop_chg + 6) < it["y"] < (y_hdr_chg - 3)]
-
-                pct_anchors: List[Dict[str, Any]] = []
-                name_frags: List[Dict[str, Any]] = []
-                for it in chg_zone:
-                    txt_c = it["text"].strip()
-                    if re.fullmatch(r"[-\s]+", txt_c):
-                        continue
-                    m_only_num = re.fullmatch(r"(\d+\.\d{2})", txt_c)
-                    if m_only_num and it["x"] >= 215:
-                        pct_anchors.append({"y": it["y"], "pct": float(m_only_num.group(1)), "inline_name": None, "x": it["x"]})
-                    else:
-                        m_glued = re.match(r"^(.+?)\s+(\d+\.\d{2})$", txt_c)
-                        if m_glued and it["x"] < 215:
-                            pct_anchors.append({"y": it["y"], "pct": float(m_glued.group(2)), "inline_name": m_glued.group(1).strip(), "x": it["x"]})
-                        elif it["x"] < 225:
-                            name_frags.append(it)
-
-                pct_anchors.sort(key=lambda d: -d["y"])
-                used_frag_ids = set()
-
-                for idx_a, anc in enumerate(pct_anchors):
-                    ay = anc["y"]
-                    upper_mid = (pct_anchors[idx_a - 1]["y"] + ay) / 2.0 if idx_a > 0 else (y_hdr_chg - 2.0)
-                    lower_mid = (ay + pct_anchors[idx_a + 1]["y"]) / 2.0 if idx_a + 1 < len(pct_anchors) else (y_stop_chg + 4.0)
-
-                    matched_frags = [
-                        (i_f, f) for i_f, f in enumerate(name_frags)
-                        if i_f not in used_frag_ids and lower_mid <= f["y"] <= upper_mid and abs(f["y"] - ay) <= 11.5
-                    ]
-                    for i_f, _ in matched_frags:
-                        used_frag_ids.add(i_f)
-
-                    frag_objs = sorted([f for _, f in matched_frags], key=lambda f: (-round(f["y"], 1), f["x"]))
-                    parts = [f["text"].strip() for f in frag_objs]
-                    if anc["inline_name"]:
-                        parts.append(anc["inline_name"])
-
-                    full_nm = re.sub(r"\s+", " ", " ".join(parts)).strip()
-                    if not full_nm or full_nm == "-":
-                        continue
-
-                    min_x = min([f["x"] for f in frag_objs] + ([anc["x"]] if anc["inline_name"] else [999.0]))
-                    side = "Added" if min_x < 140.0 else "Deleted / Reduced"
-                    sc["major_changes"].append({"type": side, "security": full_nm, "pct": anc["pct"]})
-
-                p2_src = pl_clean + "\n" + raw_text
-                m_tc = re.search(r"Regular\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)\s*\nDirect\s+(-|\d+\.\d{2}%?)\s+(-|\d+\.\d{2}%?)", p2_src)
-                if m_tc:
-                    sc["ter_change"] = {"Regular_Prev": m_tc.group(1), "Regular_Curr": m_tc.group(2), "Direct_Prev": m_tc.group(3), "Direct_Curr": m_tc.group(4)}
-
-                risk_pat = r"(Low to Moderate|Moderately High|Very High|Moderate|High|Low)"
-                m_rc = re.search(rf"Scheme\s+{risk_pat}\s+{risk_pat}\s*\nBenchmark\s+{risk_pat}\s+{risk_pat}", p2_src, re.DOTALL | re.IGNORECASE)
-                if m_rc:
-                    sc["riskometer_change"] = {"Scheme_Prev": m_rc.group(1), "Scheme_Curr": m_rc.group(2), "Benchmark_Prev": m_rc.group(3), "Benchmark_Curr": m_rc.group(4)}
-
-                if "Changes in Credit Quality" in p2_src:
-                    m_cq = re.search(r"Rating Current\s*Month\s*\n([^\n]+)", p2_src, re.DOTALL)
-                    if m_cq:
-                        sc["credit_quality_change"].append(m_cq.group(1).strip())
-
-                if "PRC Matrix" in p2_src:
-                    m_prc = re.search(r"\b([ABC]-(?:III|II|I))\b", p2_src)
-                    if m_prc:
-                        sc["prc_matrix"] = m_prc.group(1)
-
-                if "Additional Disclosure by AMC" in p2_src or "Total Amount Invested" in p2_src:
-                    sip_data: Dict[str, Any] = {"present": True}
-                    m_inv = re.search(r"Total Amount Invested.*?\s+([\d,]+|NA)\s+(?:([\d,]+|NA)\s+)?(?:([\d,]+|NA)\s+)?([\d,]+|NA)", p2_src)
-                    if m_inv:
-                        sip_data["Invested_SI"], sip_data["Invested_1Y"] = safe_float(m_inv.group(1)), safe_float(m_inv.group(4))
-
-                    m_bm1 = re.search(r"\n([^\n]+?\(%\)#)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)", p2_src)
-                    if m_bm1:
-                        sip_data["BM_SI"], sip_data["BM_1Y"] = safe_float(m_bm1.group(2)), safe_float(m_bm1.group(3))
-
-                    m_bm2 = re.search(r"\n([^\n]+?\(%\)##)\s+(-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(?:-?\d+\.\d{2}|NA)\s+(-?\d+\.\d{2}|NA)", p2_src)
-                    if m_bm2:
-                        sip_data["AddBM_SI"], sip_data["AddBM_1Y"] = safe_float(m_bm2.group(2)), safe_float(m_bm2.group(3))
-
-                    for p_tag, p_rx in [("Reg", r"Regular\s*-\s*plan"), ("Dir", r"Direct\s*-\s*plan")]:
-                        mb = re.search(
-                            rf"{p_rx}\s*\nMarket Value[^\n]*?\s+([\d,]+|NA)\s+(?:[\d,]+|NA)\s+(?:[\d,]+|NA)\s+([\d,]+|NA)\s*\nReturns \(Annualised\) \(%\)\s+(-?\d+\.\d{{2}}|NA)\s+(?:-?\d+\.\d{{2}}|NA)\s+(?:-?\d+\.\d{{2}}|NA)\s+(-?\d+\.\d{{2}}|NA)",
-                            p2_src,
-                        )
-                        if mb:
-                            sip_data[f"{p_tag}_MV_SI"] = safe_float(mb.group(1))
-                            sip_data[f"{p_tag}_MV_1Y"] = safe_float(mb.group(2))
-                            sip_data[f"{p_tag}_Ret_SI"] = safe_float(mb.group(3))
-                            sip_data[f"{p_tag}_Ret_1Y"] = safe_float(mb.group(4))
-
-                    sc["sip_table"] = sip_data
-    finally:
-        pl_pdf.close()
-
-    report_dt = max(report_dates_found) if report_dates_found else None
-    for sc in schemes.values():
-        if report_dt and sc["allotment_dt"]:
-            days = (report_dt - sc["allotment_dt"]).days
-            sc["age_months"] = round(days / 30.4375, 2)
-            sc["age_days"] = days
-
-    return {
-        "report_dt": report_dt,
-        "report_month_str": report_dt.strftime("%B %Y") if report_dt else "Detected Month",
-        "schemes": schemes,
-        "scheme_order": scheme_order,
-        "total_pages": len(reader.pages),
-    }
