@@ -148,35 +148,28 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
         if len(lines) < 3:
             continue
 
-        title_line = ""
-        for ln in lines[:5]:
-            if ln.startswith("The Wealth Company ") and any(w in ln for w in ["Fund", "ETF", "FOF"]):
-                title_line = re.sub(r"\s*MUTUAL FUND\s*$", "", ln, flags=re.IGNORECASE).strip()
-                break
-        if not title_line:
-            continue
-
-        ckey = canonical_scheme_key(title_line)
-        if not ckey:
-            continue
-
-        printed_page = next((ln for ln in lines[:8] if re.fullmatch(r"\d{2}", ln)), "")
         coords = extract_page_coords(page)
         title_line = ""
+
         # 1) Coordinate-first: Top banner area (y > 765) regardless of pypdf text stream order
-        top_banner = sorted([it for it in coords if it["y"] > 765 and it["x"] < 420], key=lambda d: (-d["y"], d["x"]))
+        top_banner = sorted(
+            [it for it in coords if it["y"] > 765 and it["x"] < 420],
+            key=lambda d: (-d["y"], d["x"]),
+        )
         for it in top_banner:
             t_cand = it["text"].strip()
             if re.match(r"^The Wealth Company\s+.+(?:Fund|ETF|FOF)", t_cand, re.IGNORECASE):
                 title_line = re.sub(r"\s*MUTUAL FUND\s*$", "", t_cand, flags=re.IGNORECASE).strip()
                 break
-        # 2) Full-page regex fallback (never restricted to lines[:5])
+
+        # 2) Full-page regex fallback (works across all pypdf 4.x / 5.x / 6.x versions)
         if not title_line:
             for ln in lines:
                 if re.match(r"^The Wealth Company\s+.+(?:Fund|ETF|FOF)(?:\s+MUTUAL FUND)?$", ln, re.IGNORECASE):
                     if " - " not in ln and "Growth" not in ln and len(ln) < 65:
                         title_line = re.sub(r"\s*MUTUAL FUND\s*$", "", ln, flags=re.IGNORECASE).strip()
                         break
+
         if not title_line:
             continue
 
@@ -184,13 +177,18 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
         if not ckey:
             continue
 
-        printed_page = next((ln for ln in lines[:12] if re.fullmatch(r"\d{2}", ln)), "")
+        # Detect printed page number from bottom-right coordinate or text lines
+        pg_coord = next(
+            (it["text"] for it in coords if it["y"] < 35 and re.fullmatch(r"\d{2}", it["text"])),
+            "",
+        )
+        printed_page = pg_coord or next((ln for ln in lines[:12] if re.fullmatch(r"\d{2}", ln)), "")
+
         is_page1 = ("Fund Details" in raw_text) or ("Date of Allotment" in raw_text)
         is_page2 = ("Major Changes w.r.t. previous month" in raw_text) or ("Changes in Expense Ratio" in raw_text)
 
         if ckey not in schemes:
             schemes[ckey] = {
-
                 "canon_key": ckey,
                 "scheme_code": KNOWN_SCHEME_CODES.get(ckey, ckey[:4].upper()),
                 "fund_name": title_line,
