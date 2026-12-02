@@ -321,6 +321,8 @@ def parse_factsheet_pdf(pdf_bytes: bytes) -> Dict[str, Any]:
                 m_lump_min = re.search(r"Lumpsum Amount\s*:\s*(Minimum[^\n]+(?:\n[^\n]*?thereafter\.?)?)", min_src, re.IGNORECASE)
                 if m_lump_min:
                     sc["min_lumpsum"] = re.sub(r"\s+", " ", m_lump_min.group(1)).strip()
+
+                m_exit = re.search(r"Exit load\s*\n(.+?)(?=\nLoad Structure|\nRegular|\nTotal Expense)", left_col_txt + "\n" + raw_text, re.DOTALL)
                 if m_exit:
                     sc["exit_load"] = re.sub(r"\s+", " ", m_exit.group(1)).strip()
 
