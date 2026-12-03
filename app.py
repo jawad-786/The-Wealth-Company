@@ -379,7 +379,9 @@ def append_top_level_total_row(df_sub: pd.DataFrame, code: str, fname: str, sec:
         return df_sub
     ex_sum = df_sub["Excel (%)"].dropna().sum() if df_sub["Excel (%)"].notna().any() else None
     pd_sum = df_sub["PDF (%)"].dropna().sum() if df_sub["PDF (%)"].notna().any() else None
-    st_tot = "PASS" if (pd_sum is not None and abs(pd_sum - 100.0) <= max(0.06, tol)) else "MISMATCH"
+    pd_ok = pd_sum is not None and abs(pd_sum - 100.0) <= max(0.06, tol)
+    ex_ok = True if ex_sum is None else abs(ex_sum - 100.0) <= max(0.06, tol)
+    st_tot = "PASS" if (pd_ok and ex_ok) else "MISMATCH"
     tot_row = pd.DataFrame([{
         "Scheme Code": code, "Fund Name": fname, "Section": sec,
         "Item / Security": "📌 TOTAL (Top-Level Pillars)",
@@ -431,7 +433,7 @@ def main() -> None:
         xl_quants = st.file_uploader("6️⃣ Quants Master (Duration, YTM, Turnover)", type=["xlsx", "xls"], key="up_quants")
         xl_fy_charts = st.file_uploader("7️⃣ Financial Year (FY) Charts", type=["xlsx", "xls"], key="up_fy")
         xl_sip = st.file_uploader("8️⃣ SIP Performance (XIRR) Format", type=["xlsx", "xls"], key="up_sip")
-        xl_extra = st.file_uploader("➕ Extra / Addendum Excel (Optional)", type=["xlsx", "xls"], accept_multiple_files=True, key="up_extra")
+        xl_extra = st.file_uploader("➕ Performance / Extra / Addendum Excel (Optional)", type=["xlsx", "xls"], accept_multiple_files=True, key="up_extra")
 
         single_slots = [
             ("NAV/AUM/TER", xl_nav_aum_ter), ("Top 10 & Changes", xl_top10_chg),
@@ -461,7 +463,7 @@ def main() -> None:
 
     if not pdf_file:
         st.info(
-            "👈 **Getting Started:** Left sidebar mein **1️⃣ Published Factsheet PDF** aur niche ke **7 dedicated Master Excel uploaders (2️⃣–8️⃣)** mein apni monthly files upload karein."
+            "👈 **Getting Started:** Upload the **1️⃣ Published Factsheet PDF** and your monthly Master Excel files (**2️⃣–8️⃣**) in the left sidebar to begin automated reconciliation and SEBI QA checks."
         )
         return
 
@@ -475,7 +477,7 @@ def main() -> None:
 
     schemes, order = pdf_data["schemes"], pdf_data["scheme_order"]
     if not order:
-        st.error("⚠️ Uploaded PDF mein koi 'The Wealth Company' scheme page detect nahi hua.")
+        st.error("⚠️ No 'The Wealth Company' scheme pages were detected in the uploaded PDF.")
         return
 
     target_iso = pdf_data["report_dt"].isoformat() if pdf_data["report_dt"] else None
@@ -485,13 +487,15 @@ def main() -> None:
         audits: Dict[str, pd.DataFrame] = build_all_audits(pdf_data, master, pct_tol=pct_tol, nav_tol=nav_tol)
 
     all_dfs = [
-        audits["nav_df"], audits["aum_df"], audits["fy_df"], audits["sip_df"],
+        audits["nav_df"], audits["aum_df"], audits["perf_df"], audits["fy_df"], audits["sip_df"],
         audits["quant_df"], audits["deep_df"], audits.get("changes_df", pd.DataFrame()),
+        audits.get("internal_df", pd.DataFrame()),
     ]
     valid_dfs = [d for d in all_dfs if d is not None and not d.empty and "Status" in d.columns]
     total_checks = sum(len(d) for d in valid_dfs)
     total_pass = sum(int(d["Status"].astype(str).str.upper().isin(["PASS", "MATCH"]).sum()) for d in valid_dfs)
     total_fail = sum(int(d["Status"].astype(str).str.upper().str.contains("MISMATCH|FAIL|NOT IN PDF").sum()) for d in valid_dfs)
+    total_warn = sum(int(d["Status"].astype(str).str.upper().str.contains("WARNING").sum()) for d in valid_dfs)
 
     st.markdown(
         f"""
@@ -521,7 +525,7 @@ def main() -> None:
                 <div class="kpi-val" style="color: {'#166534' if total_fail == 0 else '#DC2626'} !important;">
                     {total_pass} Pass / {total_fail} Fail
                 </div>
-                <div class="kpi-sub">Across {total_checks} Verified Points</div>
+                <div class="kpi-sub">{total_checks} Points • {total_warn} Warnings</div>
             </div>
         </div>
         """,
@@ -534,7 +538,8 @@ def main() -> None:
         "📑 3. Scheme Deep Audit",
         "🚀 4. Returns, FY & SIP",
         "⏱️ 5. TER, Quants & Risk",
-        "📥 6. Export Excel",
+        "🛡️ 6. SEBI & Internal QA",
+        "📥 7. Export Excel",
     ])
 
     with tabs[0]:
@@ -634,6 +639,7 @@ def main() -> None:
             st.dataframe(style_audit_df(ac_tot), use_container_width=True, hide_index=True)
 
             cash_ac = sc_sel["asset_class"].get("Cash & Cash Equivalent", sc_sel["asset_class"].get("Treps/Reverse Repo/Net Current Assets/Cash/Cash Equivalent"))
+            eq_pillar = sc_sel["asset_class"].get("Equity Shares", sc_sel["asset_class"].get("Equity (Hedged)"))
             cash_mc = sc_sel["market_cap"].get("Cash, Cash Equivalents And Others")
             cash_cr = sc_sel["credit_rating"].get("Cash & Cash Equivalent")
             cash_crore = round((cash_ac / 100.0) * sc_sel["aum_cr"], 2) if (cash_ac is not None and sc_sel["aum_cr"]) else None
@@ -642,9 +648,20 @@ def main() -> None:
                 mp.append({"Check Point": "Asset Class Cash / TREPS (%)", "Published": f"{cash_ac:.2f}%", "Implied ₹ Cr": f"₹ {cash_crore:.2f} Cr" if cash_crore is not None else "—", "Status": "PASS"})
             if cash_mc is not None:
                 pure_eq = sc_sel["category"] == "Equity"
-                mp.append({"Check Point": "Market Cap 'Cash & Others' (%)", "Published": f"{cash_mc:.2f}%", "Implied ₹ Cr": "Includes Debt/Gold (Hybrid)" if not pure_eq else f"Matches Asset Class ({cash_ac:.2f}%)", "Status": "PASS" if (not pure_eq or (cash_ac is not None and abs(cash_ac - cash_mc) <= pct_tol)) else "MISMATCH"})
+                if pure_eq:
+                    mc_ok = cash_ac is not None and abs(cash_ac - cash_mc) <= pct_tol
+                    mc_note = f"Matches Asset Class ({cash_ac:.2f}%)" if cash_ac is not None else "Asset Class Cash N/A"
+                else:
+                    exp_non_eq = round(100.0 - eq_pillar, 2) if eq_pillar is not None else None
+                    mc_ok = exp_non_eq is not None and abs(cash_mc - exp_non_eq) <= max(0.05, pct_tol)
+                    mc_note = (
+                        f"Matches Non-Equity Pillar (100% - {eq_pillar:.2f}% = {exp_non_eq:.2f}%)"
+                        if exp_non_eq is not None
+                        else "Equity Pillar N/A"
+                    )
+                mp.append({"Check Point": "Market Cap 'Cash & Others' (%)", "Published": f"{cash_mc:.2f}%", "Implied ₹ Cr": mc_note, "Status": "PASS" if mc_ok else "MISMATCH"})
             if cash_cr is not None:
-                mp.append({"Check Point": "Credit Rating 'Cash & Equivalent' (%)", "Published": f"{cash_cr:.2f}%", "Implied ₹ Cr": f"Matches Asset Class ({cash_ac:.2f}%)", "Status": "PASS" if (cash_ac is not None and abs(cash_ac - cash_cr) <= pct_tol) else "MISMATCH"})
+                mp.append({"Check Point": "Credit Rating 'Cash & Equivalent' (%)", "Published": f"{cash_cr:.2f}%", "Implied ₹ Cr": f"Matches Asset Class ({cash_ac:.2f}%)" if cash_ac is not None else "—", "Status": "PASS" if (cash_ac is not None and abs(cash_ac - cash_cr) <= pct_tol) else "MISMATCH"})
             if mp:
                 st.markdown('<div class="section-bar">🔍 Multi-Point Cash / TREPS Consistency Check</div>', unsafe_allow_html=True)
                 st.dataframe(style_audit_df(pd.DataFrame(mp)), use_container_width=True, hide_index=True)
@@ -662,26 +679,40 @@ def main() -> None:
                 st.dataframe(style_audit_df(mc_tot), use_container_width=True, hide_index=True)
                 if ck_sel == "multicap":
                     ok_mc = all(sc_sel["market_cap"].get(k, 0.0) >= 25.0 for k in ["Large Cap", "Mid Cap", "Small Cap"])
-                    st.success("✅ SEBI Multi Cap 25% L/M/S Mandate Verified.") if ok_mc else st.error("❌ SEBI Multi Cap Mandate Breach (<25%)!")
+                    st.success("✅ SEBI Multi Cap Mandate Verified (>=25% each in Large / Mid / Small Cap).") if ok_mc else st.error("❌ SEBI Multi Cap Mandate Breach (<25%)!")
+                elif ck_sel == "smallcap":
+                    sv = sc_sel["market_cap"].get("Small Cap", 0.0)
+                    st.success(f"✅ SEBI Small Cap Mandate Verified ({sv:.2f}% >= 65%).") if sv >= 65.0 else st.error(f"❌ SEBI Small Cap Mandate Breach ({sv:.2f}% < 65%)!")
+                elif ck_sel == "midcap":
+                    mv = sc_sel["market_cap"].get("Mid Cap", 0.0)
+                    st.success(f"✅ SEBI Mid Cap Mandate Verified ({mv:.2f}% >= 65%).") if mv >= 65.0 else st.error(f"❌ SEBI Mid Cap Mandate Breach ({mv:.2f}% < 65%)!")
+                elif ck_sel == "largemidcap":
+                    lv, mv = sc_sel["market_cap"].get("Large Cap", 0.0), sc_sel["market_cap"].get("Mid Cap", 0.0)
+                    st.success(f"✅ SEBI Large & Mid Cap Mandate Verified (Large {lv:.2f}% & Mid {mv:.2f}% >= 35%).") if (lv >= 35.0 and mv >= 35.0) else st.error(f"❌ SEBI Large & Mid Cap Mandate Breach (Large {lv:.2f}%, Mid {mv:.2f}%)!")
             if cr_sub.empty and mc_sub.empty:
-                st.info("ℹ️ Market Cap / Credit Rating chart is scheme category mein applicable nahi hai.")
+                st.info("ℹ️ Market Cap / Credit Rating chart is not applicable for this scheme category.")
 
         with sub_tabs[2]:
             sec_sub = sc_deep[sc_deep["Section"] == "Sector Allocation"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
             if not sec_sub.empty:
-                eq_p = sc_sel["asset_class"].get("Equity Shares", sc_sel["asset_class"].get("Equity (Hedged)", 100.0))
-                es_sum, ps_sum = sec_sub["Excel (%)"].dropna().sum(), sec_sub["PDF (%)"].dropna().sum()
+                eq_p = sc_sel["asset_class"].get("Equity Shares", sc_sel["asset_class"].get("Equity (Hedged)"))
+                es_sum = sec_sub["Excel (%)"].dropna().sum() if sec_sub["Excel (%)"].notna().any() else None
+                ps_sum = sec_sub["PDF (%)"].dropna().sum() if sec_sub["PDF (%)"].notna().any() else None
+                eq_lbl = f"{eq_p:.2f}%" if eq_p is not None else "N/A"
+                sec_ok = (eq_p is not None and ps_sum is not None and abs(ps_sum - eq_p) <= max(0.08, pct_tol * 2))
                 s_tot = pd.DataFrame([{
                     "Scheme Code": sc_sel["scheme_code"], "Fund Name": sc_sel["fund_name"], "Section": "Sector Allocation",
-                    "Item / Security": f"📌 TOTAL (vs Equity Pillar {eq_p:.2f}%)", "Excel (%)": round(es_sum, 2),
-                    "PDF (%)": round(ps_sum, 2), "Diff (%)": round(ps_sum - es_sum, 2),
-                    "Status": "PASS" if abs(ps_sum - eq_p) <= max(0.08, pct_tol * 2) else "MISMATCH",
+                    "Item / Security": f"📌 TOTAL (vs Equity Pillar {eq_lbl})",
+                    "Excel (%)": round(es_sum, 2) if es_sum is not None else None,
+                    "PDF (%)": round(ps_sum, 2) if ps_sum is not None else None,
+                    "Diff (%)": round(ps_sum - (es_sum if es_sum is not None else (eq_p or 0.0)), 2) if ps_sum is not None else None,
+                    "Status": "PASS" if sec_ok else ("PENDING (EXCEL N/A)" if eq_p is None else "MISMATCH"),
                 }])
                 sec_disp = pd.concat([sec_sub, s_tot], ignore_index=True)
                 render_metric_pills(sec_disp)
                 st.dataframe(style_audit_df(sec_disp), use_container_width=True, hide_index=True)
             else:
-                st.info("ℹ️ Sector Allocation bar chart is scheme mein applicable nahi hai.")
+                st.info("ℹ️ Sector Allocation bar chart is not applicable for this scheme.")
 
         t10_sub = sc_deep[sc_deep["Section"] == "Top 10 Holdings"].copy() if (not sc_deep.empty and "Section" in sc_deep.columns) else pd.DataFrame()
         if not t10_sub.empty:
@@ -779,6 +810,42 @@ def main() -> None:
         st.dataframe(style_audit_df(dq), use_container_width=True, hide_index=True)
 
     with tabs[5]:
+        st.markdown(
+            '<div class="section-bar">🛡️ SEBI Category Mandates, Mathematical Sanity, Cross-Scheme & PDF Hygiene QA</div>',
+            unsafe_allow_html=True,
+        )
+        qa_df = audits.get("internal_df", pd.DataFrame())
+        qa_flt = st.selectbox(
+            "Filter QA Checks",
+            [
+                "All Checks",
+                "Only Failures / Mismatches",
+                "Only Warnings",
+                "SEBI Mandates",
+                "Math Sanity & Date Consistency",
+                "Cross-Scheme Audit",
+                "PDF Hygiene & Disclosure Sync",
+            ],
+            key="qa_flt",
+        )
+        disp_qa = qa_df.copy()
+        if not disp_qa.empty and "Status" in disp_qa.columns and "Category" in disp_qa.columns:
+            if qa_flt == "Only Failures / Mismatches":
+                disp_qa = disp_qa[disp_qa["Status"].astype(str).str.contains("MISMATCH|FAIL")]
+            elif qa_flt == "Only Warnings":
+                disp_qa = disp_qa[disp_qa["Status"].astype(str).str.contains("WARNING")]
+            elif qa_flt == "SEBI Mandates":
+                disp_qa = disp_qa[disp_qa["Category"].astype(str).str.contains("SEBI")]
+            elif qa_flt == "Math Sanity & Date Consistency":
+                disp_qa = disp_qa[disp_qa["Category"].astype(str).str.contains("Math Sanity|Date Consistency")]
+            elif qa_flt == "Cross-Scheme Audit":
+                disp_qa = disp_qa[disp_qa["Category"].astype(str).str.contains("Cross-Scheme")]
+            elif qa_flt == "PDF Hygiene & Disclosure Sync":
+                disp_qa = disp_qa[disp_qa["Category"].astype(str).str.contains("Hygiene|Formatting|Disclosure|Sanity Alert")]
+        render_metric_pills(disp_qa)
+        st.dataframe(style_audit_df(disp_qa), use_container_width=True, hide_index=True)
+
+    with tabs[6]:
         st.markdown('<div class="section-bar">📥 Download Complete Multi-Sheet Audit Workbook (.xlsx)</div>', unsafe_allow_html=True)
         xlsx_bytes = build_excel_export(audits, pdf_data["report_month_str"])
         safe_m = re.sub(r"[^A-Za-z0-9]+", "_", pdf_data["report_month_str"])
